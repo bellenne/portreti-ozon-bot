@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
@@ -16,6 +17,13 @@ from .llm import LLMClient, LLMError, extract_json
 from .models import Chat, Message, Order
 
 log = logging.getLogger(__name__)
+
+DISCRETION = "на усмотрение художника"
+# признаки того, что модель записала не ответ клиента, а вопрос/варианты/заглушку
+_NOT_ANSWER = re.compile(r"\?|нужен выбор|на выбор|не указан|не заполн|уточн|неизвестн|не выбран|не решил|"
+                         r"предлож|вариант|^\s*(null|none|-|—)\s*$", re.I)
+_DISCRETION_RE = re.compile(r"усмотрен|на ваш (вкус|выбор)|придумайте|сами реш|как лучше|доверя|на свой вкус", re.I)
+_WORD = re.compile(r"[a-zа-яё0-9]+", re.I)
 
 YES = {"да", "yes", "true", "нужно", "нужен", "надо", "1"}
 NO = {"нет", "no", "false", "не нужно", "не надо", "не нужен", "0"}
@@ -63,6 +71,45 @@ def parse_decision(data: dict, field_keys: set[str]) -> Decision:
         layout_accepted=_as_bool(data.get("layout_accepted")),
         layout_changes=str(data.get("layout_changes") or "").strip(),
     )
+
+
+_STOP = {"как", "что", "это", "для", "или", "так", "вот", "все", "всё", "мне", "нам", "вам", "вас", "его", "она",
+          "они", "оно", "там", "тут", "уже", "еще", "ещё", "можно", "нужно", "надо", "хочу", "хотим", "пожалуйста",
+          "спасибо", "здравствуйте", "добрый", "день", "будет", "быть", "есть", "чтобы", "только", "очень"}
+
+
+def _stems(text: str) -> set[str]:
+    # грубая основа слова: отрезаем окончание (мама/мамы → мам, фоном → фон)
+    return {w.lower()[:max(3, min(5, len(w) - 2))] for w in _WORD.findall(text or "")
+            if (len(w) >= 3 or w.isdigit()) and w.lower() not in _STOP}
+
+
+def clean_extracted(extracted: dict, fields: list[dict], customer_texts: list[str]) -> tuple[dict, list[str]]:
+    """Отбрасывает «ответы», которых клиент не давал: вопросы, варианты, текст анкеты, слова не из переписки.
+
+    Маленькая модель иногда записывает в поле собственный вопрос («нужен выбор: как на фото или …»)
+    или додумывает. Значение принимается, только если его слова есть в сообщениях клиента
+    (или клиент явно оставил выбор мастеру).
+    """
+    questions = {f["key"]: f.get("question", "") for f in fields}
+    said = " ".join(customer_texts)
+    said_stems = _stems(said)
+    kept, dropped = {}, []
+    for key, value in extracted.items():
+        v = str(value).strip()
+        if _DISCRETION_RE.search(v) and _DISCRETION_RE.search(said):
+            kept[key] = DISCRETION
+            continue
+        stems = _stems(v)
+        q_stems = _stems(questions.get(key, ""))
+        grounded = bool(stems & said_stems) or v.lower() in {"нет", "не нужно", "не нужна", "без надписи"} and bool(
+            re.search(r"\bнет\b|не нуж|без ", said, re.I))
+        copied_question = bool(stems) and stems <= q_stems and not stems <= said_stems
+        if not v or _NOT_ANSWER.search(v) or not grounded or copied_question:
+            dropped.append(f"{key}={v}")
+            continue
+        kept[key] = v
+    return kept, dropped
 
 
 # ---------- промпт ----------
@@ -148,13 +195,25 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
     ]
     if bot.get("extra_rules"):
         lines.append(f"- {bot['extra_rules']}")
-    keys = ", ".join(f["key"] for f in bot.get("fields", []))
+    fields = bot.get("fields", [])
+    slots = ", ".join(f'"{f["key"]}": null' for f in fields)
     lines += [
         "",
+        "КАК ЗАПОЛНЯТЬ extracted:",
+        "- Записывай только то, что клиент САМ ответил, коротко и его словами. Никогда не записывай вопросы, "
+        "варианты на выбор, свои предложения или текст вопросов анкеты.",
+        "- Если клиент спрашивает, сомневается, просит совета или выбирает между вариантами — поле оставь null, "
+        "а в reply предложи 2–3 конкретных варианта и спроси, какой ему ближе.",
+        f"- Если клиент оставляет выбор вам («на ваше усмотрение», «на ваш вкус», «придумайте сами», "
+        f"«как лучше», «доверяю вам») — запиши «{DISCRETION}» и подтверди это в reply.",
+        "- В одной реплике может быть ответ на несколько вопросов — разложи каждый ответ в своё поле.",
+        "  Пример: «я одна, по пояс, фон синий, надпись «Маме»» → persons: «одна девушка», "
+        "composition: «по пояс», background: «синий», inscription: «Маме».",
+        "",
         "Ответь ТОЛЬКО JSON-объектом без пояснений, строго такого вида:",
-        '{"reply": "текст ответа клиенту", "extracted": {"key": "значение"}, "photos_done": null, '
+        '{"reply": "текст ответа клиенту", "extracted": {' + slots + '}, "photos_done": null, '
         '"layout_approval": null, "handoff": false, "handoff_reason": ""}',
-        f"В extracted — только новые сведения из сообщений клиента, допустимые ключи: {keys}.",
+        "В extracted замени null на значение только для полей, на которые клиент ответил в новых сообщениях.",
         "photos_done и layout_approval: true, false или null (если клиент об этом не сказал).",
     ]
     if awaiting_layout:
@@ -280,7 +339,11 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         handoff(db, cfg, chat, f"ошибка ИИ: {e}"[:500])
         return
 
-    # применяем извлечённые данные
+    # применяем извлечённые данные (только подтверждённые словами клиента)
+    customer_texts = [m.text for m in chat.messages if m.author == "customer" and m.text][-12:]
+    decision.extracted, dropped = clean_extracted(decision.extracted, bot.get("fields", []), customer_texts)
+    if dropped:
+        services.add_note(db, chat, "Бот не записал (клиент этого не говорил): " + "; ".join(dropped))
     if decision.extracted:
         details = dict(order.details or {})
         details.update(decision.extracted)

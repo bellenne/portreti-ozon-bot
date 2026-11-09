@@ -248,7 +248,7 @@ class Attachment(Base):
 
     @property
     def download_failed(self) -> bool:
-        return not self.local_path and self.download_attempts >= self.MAX_DOWNLOAD_ATTEMPTS
+        return not self.local_path and (self.download_attempts or 0) >= self.MAX_DOWNLOAD_ATTEMPTS
 
     @property
     def waiting(self) -> bool:
