@@ -21,7 +21,7 @@
     <label>Интервал опроса, сек <input type="number" name="poll_interval" value="{{ o.poll_interval }}" min="5"></label>
   </div>
   <label class="check"><input type="checkbox" name="mark_read" value="1" {{ 'checked' if o.mark_read }}> Отмечать сообщения прочитанными в Ozon после ответа</label>
-  <label class="check"><input type="checkbox" name="link_via_start_chat" value="1" {{ 'checked' if o.link_via_start_chat }}> 🔗 Находить чат каждого отправления через Ozon (<code>/v1/chat/start</code>) — иначе чат привязывается, только если Ozon или клиент указали номер заказа. Если чата ещё нет, Ozon создаст пустой; сообщения не отправляются, работает и в тестовом режиме</label>
+  <label class="check"><input type="checkbox" name="link_via_start_chat" value="1" {{ 'checked' if o.link_via_start_chat }}> 🔗 В тестовом режиме тоже искать чаты новых заказов (<code>/v1/chat/start</code>) — чтобы чаты сразу привязывались к отправлениям; приветствие при этом не отправляется, а записывается как тестовое</label>
   <label class="check"><input type="checkbox" name="dry_run" value="1" {{ 'checked' if o.dry_run }}> 🧪 <b>Тестовый режим</b> — бот читает чаты и заказы и записывает, что ответил бы, но в Ozon ничего не отправляется (сообщения, файлы, отметки о прочтении), макеты и заказы MES не создаются</label>
   <h3>Заказы</h3>
   <div class="row">
@@ -110,7 +110,7 @@
 
   <h3>Тексты</h3>
   <label>Приветствие (первое сообщение по новому заказу / в тестовом чате)<textarea name="greeting" rows="2">{{ b.greeting }}</textarea></label>
-  <label class="check"><input type="checkbox" name="auto_start_chat" value="1" {{ 'checked' if b.auto_start_chat }}> Писать покупателю первым при новом заказе (rFBS/FBS, через /v1/chat/start)</label>
+  <label class="check"><input type="checkbox" name="auto_start_chat" value="1" {{ 'checked' if b.auto_start_chat }}> Писать покупателю первым при новом заказе: по номеру отправления находим чат (<code>/v1/chat/start</code>) и отправляем приветствие, если в чате ещё никто не писал</label>
   <label>Сообщение при передаче менеджеру<textarea name="handoff_message" rows="2">{{ b.handoff_message }}</textarea></label>
   <label>То же в нерабочее время и выходные (<code>{now}</code> — «Рабочий день менеджера закончился» / «Сегодня у менеджера выходной», <code>{schedule}</code> — график, <code>{when}</code> — «завтра с 9:00»)<textarea name="offhours_message" rows="2">{{ b.offhours_message }}</textarea></label>
   <label>Сообщение, когда всё собрано (<code>{summary}</code> — список собранных данных)<textarea name="complete_message" rows="3">{{ b.complete_message }}</textarea></label>

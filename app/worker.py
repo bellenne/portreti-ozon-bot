@@ -295,33 +295,8 @@ def sync_orders(cfg: dict) -> None:
                 break
             cursor = page["cursor"]
 
-        # Пишем первыми покупателям по новым заказам (если включено)
-        if cfg["bot"].get("auto_start_chat") and not services.dry_run(cfg):
-            for oid in new_orders:
-                order = db.get(Order, oid)
-                if order.ozon_status not in ("awaiting_packaging", "awaiting_registration", "awaiting_approve"):
-                    continue
-                try:
-                    chat_id = client.start_chat(order.posting_number)
-                except OzonError as e:
-                    _set_error(f"Не удалось начать чат по {order.posting_number}: {e}")
-                    continue
-                if not chat_id:
-                    continue
-                chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first()
-                if not chat:
-                    chat = Chat(ozon_chat_id=chat_id, source="ozon", chat_type="Buyer_Seller", mode="bot")
-                    db.add(chat)
-                    db.flush()
-                chat.order = order
-                db.commit()
-                if cfg["bot"].get("enabled") and cfg["bot"].get("greeting"):
-                    services.send_text(db, cfg, chat, cfg["bot"]["greeting"], "bot")
-                    order.status = "collecting"
-                    db.commit()
     relink_chats()
-    if cfg["ozon"].get("link_via_start_chat"):
-        link_orders_via_start_chat(cfg, client)
+    start_order_chats(cfg, client)
     STATUS["last_orders_sync"] = utcnow()
 
 
@@ -329,9 +304,21 @@ ACTIVE_POSTING = {"awaiting_registration", "awaiting_approve", "awaiting_packagi
                   "acceptance_in_progress"}
 
 
-def link_orders_via_start_chat(cfg: dict, client, limit: int = 30) -> int:
-    """Для заказов без чата спрашивает у Ozon чат отправления (/v1/chat/start) и привязывает его."""
-    linked = 0
+GREET_POSTING = {"awaiting_registration", "awaiting_approve", "awaiting_packaging"}
+
+
+def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
+    """Новые заказы: по номеру отправления находим чат покупателя и пишем первым.
+
+    /v1/chat/start возвращает чат отправления (если его ещё нет — Ozon его открывает).
+    Приветствие пишем, только если в чате ещё никто ничего не писал. В тестовом режиме чат ищем,
+    только если это разрешено в настройках, а приветствие записываем без отправки.
+    """
+    if not cfg["bot"].get("auto_start_chat"):
+        return 0
+    if services.dry_run(cfg) and not cfg["ozon"].get("link_via_start_chat"):
+        return 0
+    started = 0
     with SessionLocal() as db:
         orders = (db.query(Order).filter(Order.posting_number.isnot(None), Order.ozon_status.in_(ACTIVE_POSTING),
                                          ~Order.chats.any()).order_by(Order.id.desc()).limit(limit).all())
@@ -345,22 +332,35 @@ def link_orders_via_start_chat(cfg: dict, client, limit: int = 30) -> int:
                 continue
             chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first()
             if chat and chat.order and chat.order.posting_number and chat.order_id != order.id:
-                continue  # чат покупателя уже ведёт другой его заказ — не перепривязываем
+                continue  # этот чат покупателя уже ведёт другой его заказ
             if not chat:
                 chat = Chat(ozon_chat_id=chat_id, source="ozon", chat_type="BUYER_SELLER", mode="bot")
                 db.add(chat)
                 db.flush()
             services.link_chat_to_posting(db, chat, order.posting_number)
-            services.add_note(db, chat, f"🔗 Чат найден через Ozon по отправлению {order.posting_number}")
             db.commit()
             try:
                 sync_chat_history(db, cfg, chat, client)
             except OzonError as e:
                 _set_error(f"История чата {chat_id}: {e}")
-            linked += 1
-    if linked:
-        log.info("Найдено чатов через /v1/chat/start: %s", linked)
-    return linked
+            db.refresh(chat)
+            talked = any(m.author in ("customer", "seller", "bot", "manager") for m in chat.messages)
+            bot = cfg["bot"]
+            if talked:
+                services.add_note(db, chat, f"🔗 Чат найден по отправлению {order.posting_number} — переписка уже "
+                                            "идёт, приветствие не нужно")
+            elif bot.get("enabled") and bot.get("greeting") and order.ozon_status in GREET_POSTING:
+                services.add_note(db, chat, f"🔗 Новый заказ {order.posting_number}: чат найден, пишем первыми")
+                services.send_text(db, cfg, chat, bot["greeting"], "bot")
+                chat.bot_replies += 1
+                order.status = "collecting"
+            else:
+                services.add_note(db, chat, f"🔗 Чат найден по отправлению {order.posting_number}")
+            db.commit()
+            started += 1
+    if started:
+        log.info("Чатов найдено по отправлениям: %s", started)
+    return started
 
 
 # номер заказа/отправления Ozon в тексте клиента: 0122581625-0235 или 92662541-0161-1
