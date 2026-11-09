@@ -80,9 +80,9 @@ def _store_ozon_message(db, chat: Chat, m: dict, cfg: dict) -> Message | None:
     if order_number and (not chat.order or not chat.order.posting_number):
         services.link_chat_to_posting(db, chat, str(order_number))
     sku = str(ctx.get("sku") or "")
-    flt = [s.strip() for s in cfg["ozon"].get("product_filter", []) if s.strip()]
+    flt = product_filter(cfg)
     order_ok = bool(chat.order and chat.order.posting_number)  # заказ загружен — значит прошёл фильтр
-    if sku and flt and sku not in flt and not order_ok and chat.mode == "bot":
+    if sku and flt and norm_article(sku) not in flt and not order_ok and chat.mode == "bot":
         chat.mode = "off"
         services.add_note(db, chat, f"Товар SKU {sku} не входит в список товаров бота — бот отключён для чата")
     return msg
@@ -236,18 +236,27 @@ def sync_single_chat(ozon_chat_id: str) -> None:
 
 # ---------- отправления (заказы) ----------
 
-def _product_matches(products: list[dict], flt: list[str]) -> bool:
+def norm_article(value) -> str:
+    """Артикул для сравнения: без регистра и пробелов, кириллические х/Х/х → латинская x (30х40 = 30x40)."""
+    return str(value or "").strip().casefold().replace("х", "x").replace(" ", "")
+
+
+def product_filter(cfg: dict) -> set[str]:
+    return {norm_article(s) for s in cfg["ozon"].get("product_filter", []) if str(s).strip()}
+
+
+def _product_matches(products: list[dict], flt: set[str]) -> bool:
     if not flt:
         return True
     for p in products:
-        if str(p.get("sku", "")) in flt or str(p.get("offer_id", "")) in flt:
+        if norm_article(p.get("sku")) in flt or norm_article(p.get("offer_id")) in flt:
             return True
     return False
 
 
 def sync_orders(cfg: dict) -> None:
     client = services.ozon_client(cfg)
-    flt = [s.strip() for s in cfg["ozon"].get("product_filter", []) if s.strip()]
+    flt = product_filter(cfg)
     to = utcnow()
     since = to - timedelta(days=int(cfg["ozon"].get("orders_days", 14)))
     new_orders: list[int] = []
