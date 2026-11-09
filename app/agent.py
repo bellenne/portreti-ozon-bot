@@ -207,8 +207,8 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         f"- Если клиент оставляет выбор вам («на ваше усмотрение», «на ваш вкус», «придумайте сами», "
         f"«как лучше», «доверяю вам») — запиши «{DISCRETION}» и подтверди это в reply.",
         "- В одной реплике может быть ответ на несколько вопросов — разложи каждый ответ в своё поле.",
-        "  Пример: «я одна, по пояс, фон синий, надпись «Маме»» → persons: «одна девушка», "
-        "composition: «по пояс», background: «синий», inscription: «Маме».",
+        '  Пример: клиент пишет «я одна, по пояс, фон синий, надпись «Маме»» → "extracted": {"persons": "я одна", '
+        '"composition": "по пояс", "background": "синий", "inscription": "Маме"}',
         "",
         "Ответь ТОЛЬКО JSON-объектом без пояснений, строго такого вида:",
         '{"reply": "текст ответа клиенту", "extracted": {' + slots + '}, "photos_done": null, '
@@ -285,6 +285,24 @@ def handoff(db: Session, cfg: dict, chat: Chat, reason: str, notify_client: bool
         services.send_text(db, cfg, chat, cfg["bot"]["handoff_message"], "bot")
 
 
+_ALL_PHOTOS = re.compile(r"(все|всё)\s+фото|фото\w*\s+(все|всё)|больше\s+(фото\w*\s+)?(нет|не\s+будет)|"
+                         r"это\s+(все|всё)|только\s+(эт|одн)|других\s+(фото\w*\s+)?нет", re.I)
+_YES = re.compile(r"(^|\W)(да|все|всё|ага|угу|верно|именно|да,)(\W|$)", re.I)
+
+
+def _confirms_all_photos(chat: Chat, new_msgs: list[Message]) -> bool:
+    """Клиент сам сказал, что фото больше не будет: явно или ответом «да/все» на вопрос про фото."""
+    text = " ".join(m.text or "" for m in new_msgs)
+    if _ALL_PHOTOS.search(text):
+        return True
+    first_new = min(m.id for m in new_msgs)
+    seen = [m for m in chat.messages if m.id < first_new and m.is_outgoing and m.send_status != "dry_run"]
+    if not seen:  # в тестовом режиме клиент видит только ответы сотрудников; если их нет — смотрим ответ бота
+        seen = [m for m in chat.messages if m.id < first_new and m.is_outgoing]
+    asked = bool(seen) and "фото" in (seen[-1].text or "").lower()
+    return asked and bool(_YES.search(text))
+
+
 def _keyword_hit(texts: list[str], keywords: list[str]) -> str | None:
     joined = " ".join(texts).lower()
     for kw in keywords:
@@ -348,6 +366,8 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         details = dict(order.details or {})
         details.update(decision.extracted)
         order.details = details
+    if decision.photos_done and not _confirms_all_photos(chat, new_msgs):
+        decision.photos_done = None  # модель решила за клиента — ждём явного подтверждения
     if decision.photos_done is not None and services.photos_count(order) > 0:
         order.photos_done = decision.photos_done
     if awaiting_layout:
