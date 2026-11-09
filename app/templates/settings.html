@@ -160,6 +160,9 @@
     <textarea name="prompt_template" rows="12">{{ im.prompt_template }}</textarea></label>
   <label>Промпт доработки макета — нейросеть получает <b>превью последнего макета</b>, <code>{correction}</code> заменяется правками клиента его словами.
     <textarea name="correction_template" rows="12">{{ im.correction_template }}</textarea></label>
+  <label class="check"><input type="checkbox" name="rewrite_wishes" value="1" {{ 'checked' if im.rewrite_wishes }}> ✨ Переписывать пожелания и правки клиента ИИ в инструкцию для нейросети («фон как на фото, пожеланий нет» → «Ничего не менять. Только адаптировать фотографию под размеры картины…»)</label>
+  <details><summary class="small">Инструкция для ИИ, которая переписывает пожелания</summary>
+    <textarea name="wishes_prompt" rows="10" placeholder="Пусто — стандартная инструкция">{{ im.wishes_prompt }}</textarea></details>
   <div class="row">
     <label class="check"><input type="checkbox" name="auto_correction" value="1" {{ 'checked' if im.auto_correction }}> Правки клиента к макету сразу отправлять на доработку</label>
     <label>Доработок на заказ, потом — менеджер <input type="number" name="max_corrections" value="{{ im.max_corrections }}" min="0"></label>

@@ -115,6 +115,8 @@ DEFAULTS: dict[str, dict] = {
         "prompt_template": CREATE_PROMPT,
         "correction_template": CORRECTION_PROMPT,
         "auto_correction": True,      # правки клиента к макету сразу отправлять на доработку
+        "rewrite_wishes": True,       # пожелания и правки клиента переписывать ИИ в инструкцию для нейросети
+        "wishes_prompt": "",          # своя инструкция для этого (пусто — prompts/wishes.txt)
         "max_corrections": 3,         # сколько доработок по заказу, дальше — менеджер
         "sizes": [],                  # строки "артикул=30x40"
         "default_size": "30x40",

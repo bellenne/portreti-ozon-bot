@@ -91,7 +91,8 @@
           <span class="muted small">{{ job.width_cm|round(1) }}×{{ job.height_cm|round(1) }} см · {{ job.model }}{% if job.skip_generation %} · без генерации{% endif %} · {{ job.created_at|dt('%d.%m %H:%M') }}</span>
         </div>
         {% if job.error %}<p class="err small">{{ job.error }}</p>{% endif %}
-        {% if job.is_correction and job.correction %}<p class="small">Правки: {{ job.correction }}</p>{% endif %}
+        {% if job.is_correction and job.correction %}<p class="small">Правки клиента: {{ job.correction }}</p>{% endif %}
+        {% if job.instruction %}<p class="small">Нейросети: <i>{{ job.instruction }}</i> <span class="muted">({{ {'rule': 'без изменений', 'llm': 'обработано ИИ', 'raw': 'как есть', 'manual': 'вручную'}.get(job.instruction_source, '') }})</span></p>{% endif %}
         {% if job.preview_path %}
         <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
         {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}{% if job.approval_deadline %} · срок согласования до {{ job.approval_deadline|dt }}{% endif %}</p>{% endif %}
@@ -147,6 +148,10 @@
           <label>Какой вариант дорабатывать
             <select name="base_job_id">{% for j in order.image_jobs|reverse if j.status == 'completed' and j.preview_path %}<option value="{{ j.id }}">#{{ j.id }}{{ ' — последний' if loop.first }}{{ ' — согласован' if order.approved_job_id == j.id }}</option>{% endfor %}</select></label>
           <label>Правки клиента <textarea name="correction" rows="3" required></textarea></label>
+          <div class="actions">
+            <label class="check"><input type="checkbox" name="rewrite" value="1" {{ 'checked' if cfg.images.rewrite_wishes }}> ✨ Обработать ИИ перед отправкой</label>
+            <button type="button" class="btn small" data-preview="correction">Показать, что уйдёт нейросети</button>
+          </div>
           <button class="btn primary">Отправить на доработку</button>
         </form>
       </details>
@@ -159,6 +164,10 @@
           <p class="small muted">Фото для воркера: {{ usable_photos }}{% if order.client_photos|length > usable_photos %} из {{ order.client_photos|length }} (берутся JPG/PNG/WEBP, не больше 8){% endif %}</p>
           <label>Пожелания клиента — встраиваются в промпт нейросети. Пусто или «как на фото» — фото остаётся без изменений, только подгоняется под размер.
             <textarea name="wishes" rows="3" placeholder="Например: Фон: замените на летний парк. Убрать блеск с лица.">{{ default_wishes }}</textarea></label>
+          <div class="actions">
+            <label class="check"><input type="checkbox" name="rewrite" value="1" {{ 'checked' if cfg.images.rewrite_wishes }}> ✨ Обработать ИИ перед отправкой</label>
+            <button type="button" class="btn small" data-preview="create">Показать, что уйдёт нейросети</button>
+          </div>
           <div class="row">
             <label>Ширина, см{% if photo_orientation in ['landscape', 'portrait'] %} <span class="muted small">({{ 'фото горизонтальное' if photo_orientation == 'landscape' else 'фото вертикальное' }})</span>{% endif %} <input name="width_cm" value="{{ default_w }}"></label>
             <label>Высота, см <input name="height_cm" value="{{ default_h }}"></label>
@@ -188,4 +197,20 @@
     </section>
   </div>
 </div>
+<script>
+document.querySelectorAll('[data-preview]').forEach(btn => btn.addEventListener('click', async () => {
+  const form = btn.closest('form');
+  const area = form.querySelector(btn.dataset.preview === 'correction' ? '[name=correction]' : '[name=wishes]');
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'ИИ думает… (до минуты)';
+  try {
+    const r = await fetch('/orders/{{ order.id }}/wishes/preview', {method: 'POST',
+      body: new URLSearchParams({text: area.value, kind: btn.dataset.preview})});
+    const d = await r.json();
+    area.value = d.text;
+    form.querySelector('[name=rewrite]').checked = false;  // уже обработано — отправим как есть
+    if (d.source === 'raw') alert('ИИ не ответил — оставлен исходный текст');
+  } catch (e) { alert('Не получилось: ' + e); }
+  btn.disabled = false; btn.textContent = label;
+}));
+</script>
 {% endblock %}

@@ -326,6 +326,9 @@ class ImageJob(Base):
     kind: Mapped[str] = mapped_column(String(16), default="create")
     base_job_id: Mapped[int | None] = mapped_column(ForeignKey("image_jobs.id"), nullable=True)
     correction: Mapped[str] = mapped_column(Text, default="")
+    # что именно подставлено в промпт вместо пожеланий/правок (после обработки ИИ) и как получено
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    instruction_source: Mapped[str] = mapped_column(String(8), default="")  # rule | llm | raw | manual
     claimed_by: Mapped[str] = mapped_column(String(36), default="")  # X-Folio-Worker-Id
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     print_file: Mapped[str] = mapped_column(Text, default="")

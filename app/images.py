@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
-from . import mes, schedule, services
+from . import mes, schedule, services, wishes
 from .config import MEDIA_DIR
 from .models import Chat, ImageJob, Order, Placement, User, utcnow
 from .settings_store import IMAGE_MODELS
@@ -196,7 +196,8 @@ def usable_photos(order: Order) -> list:
 
 def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *, prompt: str | None = None,
                width_cm: float | None = None, height_cm: float | None = None, model: str | None = None,
-               prompt_mode: str | None = None, skip_generation: bool = False) -> ImageJob:
+               prompt_mode: str | None = None, skip_generation: bool = False,
+               instruction: tuple[str, str] | None = None) -> ImageJob:
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
     db.flush()
@@ -208,11 +209,16 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     if not photos:
         raise ImageJobError("Нет фото клиента в формате JPG/PNG/WEBP")
     w, h, orientation = oriented_size(order, cfg, photos)
+    if prompt is None:
+        # пожелания из анкеты → понятная инструкция для нейросети («как на фото» → «ничего не менять…»)
+        instruction = instruction or wishes.to_instruction(cfg, wish_text(order, cfg))
+        prompt = build_prompt(order, cfg, wishes=instruction[0])
     job = ImageJob(
         order_id=order.id,
         worker_id=str(uuid.uuid4()),
         status="pending",
         prompt=(prompt or build_prompt(order, cfg)).strip()[:4000],
+        instruction=(instruction or ("", ""))[0][:2000], instruction_source=(instruction or ("", ""))[1],
         model=model or cfg["images"].get("model") or "seedream-5-0-lite",
         prompt_mode=prompt_mode or cfg["images"].get("prompt_mode") or "direct",
         width_cm=width_cm or w,
@@ -247,7 +253,8 @@ def correction_base(order: Order) -> ImageJob | None:
 
 
 def create_correction_job(db: Session, order: Order, cfg: dict, correction: str, user: User | None = None,
-                          *, prompt: str | None = None, base_job_id: int | None = None) -> ImageJob:
+                          *, prompt: str | None = None, base_job_id: int | None = None,
+                          rewrite: bool = True) -> ImageJob:
     """Доработка последнего макета: на вход нейросети идёт его превью, инструкция — промпт доработки."""
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
@@ -265,10 +272,12 @@ def create_correction_job(db: Session, order: Order, cfg: dict, correction: str,
     limit = int(cfg["images"].get("max_corrections", 3) or 0)
     if user is None and corrections_used(order) >= limit:
         raise ImageJobError(f"достигнут лимит доработок ({limit})")
+    instr, source = (wishes.to_instruction(cfg, correction, "correction") if rewrite and not prompt
+                     else (correction.strip(), "manual" if user else "raw"))
     job = ImageJob(
         order_id=order.id, worker_id=str(uuid.uuid4()), status="pending", kind="correction",
-        base_job_id=base.id, correction=correction.strip()[:2000],
-        prompt=(prompt or build_correction_prompt(cfg, correction)).strip()[:PROMPT_LIMIT],
+        base_job_id=base.id, correction=correction.strip()[:2000], instruction=instr[:2000], instruction_source=source,
+        prompt=(prompt or build_correction_prompt(cfg, instr)).strip()[:PROMPT_LIMIT],
         model=base.model or cfg["images"].get("model") or "seedream-5-0-lite",
         prompt_mode=cfg["images"].get("prompt_mode") or "direct",
         width_cm=base.width_cm, height_cm=base.height_cm, skip_generation=False,

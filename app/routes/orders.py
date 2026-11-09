@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response, Streamin
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from .. import agent, images, mes, services, uploads
+from .. import agent, images, mes, services, uploads, wishes
 from ..db import get_db
 from ..models import IMAGE_JOB_STATUSES, ORDER_STATUSES, Attachment, ImageJob, Order, Placement, User, utcnow
 from ..ozon import OzonError
@@ -48,7 +48,8 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     other_files = [a for a in order.attachments if not a.is_client_photo]
     w, h, orientation = images.oriented_size(order, cfg)
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
-                  other_files=other_files, default_wishes=images.wish_text(order, cfg), default_w=w, default_h=h,
+                  other_files=other_files, default_wishes=wishes.quick(images.wish_text(order, cfg)),
+                  default_w=w, default_h=h,
                   photo_orientation=orientation,
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
@@ -161,8 +162,11 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
     try:
         if not (1 <= width <= 300 and 1 <= height <= 300):
             raise images.ImageJobError("Размер должен быть от 1 до 300 см")
-        job = images.create_job(db, order, cfg, user,
-                                prompt=images.build_prompt(order, cfg, wishes=str(form.get("wishes", ""))),
+        text = str(form.get("wishes", ""))
+        instr = (wishes.to_instruction(cfg, text) if form.get("rewrite") == "1"
+                 else (wishes.quick(text), "manual"))
+        job = images.create_job(db, order, cfg, user, instruction=instr,
+                                prompt=images.build_prompt(order, cfg, wishes=instr[0]),
                                 width_cm=width, height_cm=height,
                                 model=model if model in IMAGE_MODELS else None,
                                 prompt_mode="vision" if form.get("prompt_mode") == "vision" else "direct",
@@ -212,6 +216,17 @@ async def photos_upload(order_id: int, request: Request, user: User = Depends(cu
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
+@router.post("/orders/{order_id}/wishes/preview")
+async def wishes_preview(order_id: int, request: Request, user: User = Depends(current_user),
+                         db: Session = Depends(get_db)):
+    """Что уйдёт нейросети: пожелания/правки после обработки ИИ (для просмотра перед отправкой)."""
+    _get_order(db, order_id)
+    form = await request.form()
+    kind = "correction" if form.get("kind") == "correction" else "create"
+    text, source = wishes.to_instruction(get_settings(db), str(form.get("text", "")), kind)
+    return {"text": text, "source": source}
+
+
 @router.post("/orders/{order_id}/image-job-correction")
 async def image_job_correction(order_id: int, request: Request, user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
@@ -222,6 +237,7 @@ async def image_job_correction(order_id: int, request: Request, user: User = Dep
         base_id = str(form.get("base_job_id", ""))
         job = images.create_correction_job(db, order, cfg, str(form.get("correction", "")), user,
                                            prompt=str(form.get("prompt", "")).strip() or None,
+                                           rewrite=form.get("rewrite") == "1",
                                            base_job_id=int(base_id) if base_id.isdigit() else None)
         flash(request, f"Доработка #{job.id} поставлена в очередь воркера")
     except images.ImageJobError as e:

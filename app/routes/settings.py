@@ -157,6 +157,8 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "prompt_template": g("prompt_template")[:4000],
             "correction_template": g("correction_template")[:4000],
             "auto_correction": b("auto_correction"),
+            "rewrite_wishes": b("rewrite_wishes"),
+            "wishes_prompt": g("wishes_prompt")[:4000],
             "max_corrections": max(0, _int(form.get("max_corrections"), 3)),
             "sizes": [x for x in _lines_keep(g("sizes")) if "=" in x],
             "default_size": g("default_size") or "30x40",
