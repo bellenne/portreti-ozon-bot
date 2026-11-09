@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from . import images, services
+from . import images, schedule, services
 from .llm import LLMClient, LLMError, extract_json
 from .models import Chat, Message, Order
 
@@ -155,11 +155,24 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
     product = order.product_name or bot.get("product_info") or ""
     if product:
         lines.append(f"Товар в заказе: {product}")
+    im = cfg.get("images", {})
+    hours = f"{float(im.get('approval_hours', 6) or 6):g}"
+    work = schedule.schedule_text(cfg)
+    approval = (f"Согласование макета: готовый макет присылаем в этот чат, на ответ отводится {hours} ч рабочего "
+                f"времени ({work})")
+    approval += (", если клиент не ответит — макет автоматически уходит в печать." if im.get("auto_print_on_timeout")
+                 else ".")
+    lines.append(approval)
+    lines.append(f"Менеджер работает {work}. Сейчас " + ("рабочее время." if schedule.is_work_time(cfg) else
+                 f"нерабочее время, менеджер ответит {schedule.manager_back_text(cfg)}."))
     lines.append("")
 
     if awaiting_layout:
         lines += [
-            "КЛИЕНТУ ОТПРАВЛЕН МАКЕТ ПОРТРЕТА на согласование. Определи по ответу клиента:",
+            "КЛИЕНТУ ОТПРАВЛЕН МАКЕТ ПОРТРЕТА на согласование"
+            + (f" (срок ответа — {schedule.deadline_text(cfg, order.last_image_job.approval_deadline)})"
+               if order.last_image_job and order.last_image_job.approval_deadline else "")
+            + ". Определи по ответу клиента:",
             "- клиент согласовал макет (нравится, всё хорошо, согласовано, можно печатать) → layout_accepted=true, "
             "в reply коротко поблагодари;",
             "- клиент просит что-то изменить → layout_accepted=false, в layout_changes перечисли все правки "
@@ -332,7 +345,15 @@ def handoff(db: Session, cfg: dict, chat: Chat, reason: str, notify_client: bool
     chat.handoff_reason = reason
     services.add_note(db, chat, f"Передано менеджеру: {reason}")
     db.commit()
-    if notify_client and cfg["bot"].get("handoff_message"):
+    off = cfg["bot"].get("offhours_message")
+    if off and not schedule.is_work_time(cfg):
+        # нерабочее время / выходные: честно говорим, когда менеджер ответит (даже если бот уже ответил)
+        services.send_text(db, cfg, chat, off.replace("{schedule}", schedule.schedule_text(cfg))
+                                             .replace("{when}", schedule.manager_back_text(cfg))
+                                             .replace("{now}", schedule.offhours_reason(cfg)), "bot")
+        services.add_note(db, chat, "🌙 Нерабочее время — клиенту сказали, когда ответит менеджер")
+        db.commit()
+    elif notify_client and cfg["bot"].get("handoff_message"):
         services.send_text(db, cfg, chat, cfg["bot"]["handoff_message"], "bot")
 
 

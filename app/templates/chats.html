@@ -77,6 +77,7 @@
       <p><span class="badge st-{{ o.status }}" id="order-status">{{ o.status_label }}</span>
         {% if o.ozon_status %}<span class="muted small">Ozon: {{ o.ozon_status }}</span>{% endif %}</p>
       {% if o.product_name %}<p class="small">{{ o.product_name }}</p>{% endif %}
+      {% if o.total is not none %}<p class="order-sum">{{ o.total_label }}</p>{% endif %}
       <dl class="kv">
         <dt>Фото клиента</dt><dd>{{ o.client_photos|length }} {% if o.photos_done %}✓ все{% endif %}</dd>
         {% for fdef in cfg.bot.fields %}
@@ -90,7 +91,7 @@
       {% endif %}
       {% set job = o.last_image_job %}
       {% if job %}
-      <p class="small">Макет #{{ job.id }}: <b>{{ job.status_label }}</b></p>
+      <p class="small">Макет #{{ job.id }}: <b>{{ job.status_label }}</b>{% if job.approval_deadline and o.status == 'layout_sent' %} · ждём ответа до {{ job.approval_deadline|dt('%d.%m %H:%M') }}{% endif %}</p>
       {% if job.preview_path %}<a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="side-preview" src="/image-jobs/{{ job.id }}/preview"></a>{% endif %}
       {% endif %}
       <a class="btn small" href="/orders/{{ o.id }}{{ '#layout' if job }}">Открыть заказ</a>

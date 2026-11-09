@@ -94,7 +94,7 @@
         {% if job.is_correction and job.correction %}<p class="small">Правки: {{ job.correction }}</p>{% endif %}
         {% if job.preview_path %}
         <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
-        {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}</p>{% endif %}
+        {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}{% if job.approval_deadline %} · срок согласования до {{ job.approval_deadline|dt }}{% endif %}</p>{% endif %}
         {% if order.approved_job_id == job.id %}<p class="small"><span class="badge st-ready">✅ согласован</span></p>{% endif %}
         {% if job.status == 'completed' and not printing_job %}
         <div class="actions">
@@ -179,6 +179,7 @@
         <dt>Товар</dt><dd>{{ order.product_name or '—' }}</dd>
         <dt>Артикул / SKU</dt><dd>{{ order.offer_id or '—' }} / {{ order.sku or '—' }}</dd>
         <dt>Кол-во / цена</dt><dd>{{ order.quantity }} / {{ order.price or '—' }}</dd>
+        <dt>Сумма</dt><dd><b>{{ order.total_label }}</b></dd>
         <dt>Принят в обработку</dt><dd>{{ order.in_process_at|dt }}</dd>
         <dt>Отгрузить до</dt><dd>{{ order.shipment_date|dt }}</dd>
         <dt>Данные собраны</dt><dd>{{ order.completed_at|dt }}</dd>

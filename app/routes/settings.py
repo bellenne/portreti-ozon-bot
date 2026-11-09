@@ -20,6 +20,13 @@ router = APIRouter(prefix="/settings")
 TABS = {"ozon": "Ozon", "llm": "ИИ-модель", "bot": "Бот и анкета", "images": "Воркер изображений", "mes": "MES", "general": "Общие"}
 
 
+def _hours(value: str, default: float = 6) -> float:
+    try:
+        return max(0.5, float(str(value).replace(",", ".")))
+    except ValueError:
+        return default
+
+
 def _lines(value: str) -> list[str]:
     return [x.strip() for x in re.split(r"[\n,;]+", value or "") if x.strip()]
 
@@ -131,6 +138,7 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "handoff_keywords": _lines(g("handoff_keywords")),
             "greeting": g("greeting"),
             "handoff_message": g("handoff_message"),
+            "offhours_message": g("offhours_message"),
             "complete_message": g("complete_message"),
             "moderation_wait_hours": max(1, _int(form.get("moderation_wait_hours"), 6)),
             "max_blocked_photos": max(1, _int(form.get("max_blocked_photos"), 3)),
@@ -155,6 +163,9 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "auto_send_layout": b("auto_send_layout"),
             "auto_place_without_approval": b("auto_place_without_approval"),
             "layout_message": g("layout_message"),
+            "approval_hours": _hours(g("approval_hours")),
+            "auto_print_on_timeout": b("auto_print_on_timeout"),
+            "timeout_message": g("timeout_message"),
             "approved_message": g("approved_message"),
             "filename_template": g("filename_template") or "{posting}_{job}_{n}",
             "print_ext": g("print_ext") if g("print_ext") in (".jpg", ".png", ".tif") else ".jpg",
@@ -173,7 +184,11 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
         if g("token"):
             values["token"] = g("token")
     elif section == "general":
-        values = {"timezone": g("timezone") or "Europe/Moscow"}
+        import re as _re
+        hm = lambda k, d: g(k) if _re.fullmatch(r"\d{1,2}:\d{2}", g(k)) else d  # noqa: E731
+        values = {"timezone": g("timezone") or "Europe/Moscow", "work_start": hm("work_start", "09:00"),
+                  "work_end": hm("work_end", "18:00"),
+                  "work_days": sorted({int(d) for d in form.getlist("work_days") if str(d).isdigit()}) or [1, 2, 3, 4, 5]}
         set_timezone(values["timezone"])
     else:
         values = {}

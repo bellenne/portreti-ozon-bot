@@ -111,6 +111,7 @@
   <label>Приветствие (первое сообщение по новому заказу / в тестовом чате)<textarea name="greeting" rows="2">{{ b.greeting }}</textarea></label>
   <label class="check"><input type="checkbox" name="auto_start_chat" value="1" {{ 'checked' if b.auto_start_chat }}> Писать покупателю первым при новом заказе (rFBS/FBS, через /v1/chat/start)</label>
   <label>Сообщение при передаче менеджеру<textarea name="handoff_message" rows="2">{{ b.handoff_message }}</textarea></label>
+  <label>То же в нерабочее время и выходные (<code>{now}</code> — «Рабочий день менеджера закончился» / «Сегодня у менеджера выходной», <code>{schedule}</code> — график, <code>{when}</code> — «завтра с 9:00»)<textarea name="offhours_message" rows="2">{{ b.offhours_message }}</textarea></label>
   <label>Сообщение, когда всё собрано (<code>{summary}</code> — список собранных данных)<textarea name="complete_message" rows="3">{{ b.complete_message }}</textarea></label>
   <h3>Фото «скрыты на время проверки» Ozon</h3>
   <p class="small muted">Пока Ozon проверяет фото, оно недоступно: бот считает его присланным, не просит прислать заново и ждёт окончания проверки, прежде чем передать заказ в работу.</p>
@@ -169,7 +170,14 @@
   <label class="check"><input type="checkbox" name="auto_generate" value="1" {{ 'checked' if im.auto_generate }}> Ставить в генерацию, как только бот собрал данные</label>
   <label class="check"><input type="checkbox" name="auto_send_layout" value="1" {{ 'checked' if im.auto_send_layout }}> Отправлять готовый макет клиенту без проверки менеджером</label>
   <label class="check"><input type="checkbox" name="auto_place_without_approval" value="1" {{ 'checked' if im.auto_place_without_approval }}> Если клиенту согласование не нужно — сразу отправлять файл в печать</label>
-  <label>Текст к макету для клиента<textarea name="layout_message" rows="2">{{ im.layout_message }}</textarea></label>
+  <h3>Согласование макета</h3>
+  <div class="row">
+    <label>Рабочих часов на согласование <input name="approval_hours" value="{{ im.approval_hours }}" type="number" step="0.5" min="0.5"></label>
+    <label class="check"><input type="checkbox" name="auto_print_on_timeout" value="1" {{ 'checked' if im.auto_print_on_timeout }}> Нет ответа к сроку — отправить макет в печать</label>
+  </div>
+  <p class="small muted">Срок считается только в рабочее время (Настройки → Общие): макет, отправленный в пятницу в 16:00, при 6 часах нужно согласовать до понедельника 13:00. Если клиент что-то написал, автоматически в печать не уходит — решает менеджер.</p>
+  <label>Текст к макету для клиента (<code>{hours}</code>, <code>{deadline}</code> — «завтра до 12:00», <code>{schedule}</code>)<textarea name="layout_message" rows="4">{{ im.layout_message }}</textarea></label>
+  <label>Сообщение, когда срок истёк и макет ушёл в печать<textarea name="timeout_message" rows="2">{{ im.timeout_message }}</textarea></label>
   <label>Ответ клиенту после согласования<textarea name="approved_message" rows="2">{{ im.approved_message }}</textarea></label>
 
   <h3>Печатные файлы</h3>
@@ -210,6 +218,15 @@
 <form method="post" action="/settings/general" class="card form narrow">
   <h2>Общие</h2>
   <label>Часовой пояс <input name="timezone" value="{{ cfg.general.timezone }}"></label>
+  <h3>Рабочее время менеджеров</h3>
+  <p class="small muted">В нерабочее время бот, передавая чат менеджеру, говорит клиенту, когда менеджер ответит. Срок согласования макета считается только в рабочие часы.</p>
+  <div class="row">
+    <label>С <input name="work_start" value="{{ cfg.general.work_start }}" placeholder="09:00"></label>
+    <label>До <input name="work_end" value="{{ cfg.general.work_end }}" placeholder="18:00"></label>
+  </div>
+  <div class="row">{% for d, n in [(1,'Пн'),(2,'Вт'),(3,'Ср'),(4,'Чт'),(5,'Пт'),(6,'Сб'),(7,'Вс')] %}
+    <label class="check"><input type="checkbox" name="work_days" value="{{ d }}" {{ 'checked' if d in cfg.general.work_days }}> {{ n }}</label>{% endfor %}
+  </div>
   <button class="btn primary">Сохранить</button>
 </form>
 {% endif %}

@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
-from . import mes, services
+from . import mes, schedule, services
 from .config import MEDIA_DIR
 from .models import Chat, ImageJob, Order, Placement, User, utcnow
 from .settings_store import IMAGE_MODELS
@@ -185,7 +185,7 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
         height_cm=height_cm or h,
         skip_generation=skip_generation,
         offer_label=order.offer_id or "",
-        order_label=order.order_number or order.posting_number or "",
+        order_label=order.posting_number or order.order_number or "",
         input_token=secrets.token_urlsafe(32),
         input_attachment_ids=[a.id for a in photos],
         created_by_id=user.id if user else None,
@@ -435,20 +435,63 @@ def send_layout(db: Session, cfg: dict, job: ImageJob, user: User | None, text: 
     chat = order_chat(order)
     if not preview or not chat:
         raise ImageJobError("Нет превью или чата с клиентом")
+    deadline = schedule.add_work_hours(cfg, utcnow(), float(cfg["images"].get("approval_hours", 6) or 6))
+    body = text if text is not None else cfg["images"].get("layout_message", "")
+    body = (body.replace("{hours}", f"{float(cfg['images'].get('approval_hours', 6) or 6):g}")
+                .replace("{deadline}", schedule.deadline_text(cfg, deadline))
+                .replace("{schedule}", schedule.schedule_text(cfg)))
     msg = services.send_file(db, cfg, chat, f"maket_{order.posting_number or order.id}.jpg", preview.read_bytes(),
-                             "image/jpeg", "manager" if user else "bot", user,
-                             text if text is not None else cfg["images"].get("layout_message", ""))
+                             "image/jpeg", "manager" if user else "bot", user, body)
     if msg.send_status == "error":
         raise ImageJobError(f"Не удалось отправить макет: {msg.error}")
     job.layout_sent_at = utcnow()
+    job.approval_deadline = deadline
     order.status = "layout_sent"
     # ответ клиента на макет разбирает бот
     chat.mode = "bot"
     chat.needs_attention = False
     chat.handoff_reason = ""
     chat.processed_upto_id = max((m.id for m in chat.messages), default=0)
-    services.add_note(db, chat, "Макет отправлен клиенту — бот ждёт согласования")
+    services.add_note(db, chat, "Макет отправлен клиенту — бот ждёт согласования до "
+                                f"{schedule.to_local(cfg, deadline):%d.%m %H:%M}")
     db.commit()
+
+
+def process_approval_timeouts(cfg: dict) -> int:
+    """Срок согласования (в рабочих часах) истёк, клиент молчит → макет в печать."""
+    from .db import SessionLocal
+
+    if services.dry_run(cfg) or not cfg["images"].get("auto_print_on_timeout"):
+        return 0
+    done = 0
+    with SessionLocal() as db:
+        ids = [j.id for j in db.query(ImageJob.id).filter(ImageJob.approval_deadline.isnot(None),
+                                                         ImageJob.approval_deadline <= utcnow()).all()]
+    for jid in ids:
+        with SessionLocal() as db:
+            job = db.get(ImageJob, jid)
+            order, chat = job.order, order_chat(job.order)
+            job_deadline, job.approval_deadline = job.approval_deadline, None  # проверяем один раз
+            replied = chat and any(m.author == "customer" and m.created_at > (job.layout_sent_at or job_deadline)
+                                   for m in chat.messages)
+            if order.status != "layout_sent" or order.last_image_job is not job or job.placements:
+                db.commit()
+                continue
+            if replied or not chat or chat.mode != "bot":
+                note_order(db, order, "⏰ Срок согласования макета истёк, но клиент отвечал или чат у менеджера — "
+                                      "решите вручную", attention=True, reason="истёк срок согласования макета")
+                db.commit()
+                continue
+            try:
+                approve_and_place(db, cfg, job, None, "клиент не ответил в срок согласования")
+                if cfg["images"].get("timeout_message"):
+                    services.send_text(db, cfg, chat, cfg["images"]["timeout_message"], "bot")
+                done += 1
+            except ImageJobError as e:
+                note_order(db, order, f"⚠ Срок согласования истёк, но в печать не отправлено: {e}", attention=True,
+                           reason="истёк срок согласования макета")
+                db.commit()
+    return done
 
 
 def make_files(job: ImageJob, cfg: dict) -> list[dict]:

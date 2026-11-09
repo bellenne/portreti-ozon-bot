@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from sqlalchemy import func
 
-from . import agent, mes, services
+from . import agent, images, mes, services
 from .db import SessionLocal
 from .models import Attachment, Chat, Message, Order, utcnow
 from .ozon import OzonError, parse_dt
@@ -450,6 +450,7 @@ class Worker(threading.Thread):
         try:
             if not services.dry_run(cfg):
                 mes.process_queue(cfg)  # заказы в MES после согласования макета
+            images.process_approval_timeouts(cfg)  # клиент не ответил в срок согласования
         except Exception as e:  # noqa: BLE001
             _set_error(f"MES: {e!r}")
 

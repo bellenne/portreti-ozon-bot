@@ -103,6 +103,26 @@ class Order(Base):
         return ORDER_STATUSES.get(self.status, self.status)
 
     @property
+    def total(self) -> float | None:
+        """Сумма отправления: цена × количество по всем товарам (из данных Ozon)."""
+        products = (self.raw or {}).get("products") if isinstance(self.raw, dict) else None
+        try:
+            if products:
+                return sum(float(p.get("price") or 0) * int(p.get("quantity") or 1) for p in products)
+            if self.price:
+                return float(self.price) * (self.quantity or 1)
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    @property
+    def total_label(self) -> str:
+        t = self.total
+        if t is None:
+            return "—"
+        return (f"{t:,.0f}" if float(t).is_integer() else f"{t:,.2f}").replace(",", " ") + " ₽"
+
+    @property
     def client_photos(self) -> list["Attachment"]:
         return [a for a in self.attachments if a.is_client_photo]
 
@@ -303,6 +323,7 @@ class ImageJob(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     layout_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approval_deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
 
     order: Mapped[Order] = relationship(back_populates="image_jobs")
     placements: Mapped[list["Placement"]] = relationship(back_populates="job", order_by="Placement.id")

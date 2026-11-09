@@ -203,3 +203,5 @@ details > summary::-webkit-details-marker { display: none; }
 .dry { color: #2f4b8a; font-size: 12px; margin-left: 6px; }
 .msg.out:has(.dry) { opacity: .75; border-style: dashed; }
 @media (prefers-color-scheme: dark) { .dry-banner { background: #1d2a44; color: #b8ccf5; } .dry { color: #9fb8ee; } }
+
+.order-sum { font-size: 18px; font-weight: 600; margin: 4px 0; }
