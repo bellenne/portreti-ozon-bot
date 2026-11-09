@@ -184,8 +184,10 @@ class OzonClient:
             payload["from_message_id"] = int(from_message_id) if from_message_id.isdigit() else from_message_id
         self._post("/v2/chat/read", payload)
 
-    def start_chat(self, posting_number: str) -> str:
-        self._write("создание чата")
+    def start_chat(self, posting_number: str, allow_in_dry_run: bool = False) -> str:
+        """Чат с покупателем по отправлению: существующий или новый (Ozon возвращает chat_id)."""
+        if not allow_in_dry_run:
+            self._write("создание чата")
         data = self._post("/v1/chat/start", {"posting_number": posting_number})
         return str((data.get("result") or {}).get("chat_id") or data.get("chat_id") or "")
 

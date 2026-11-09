@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from datetime import timedelta
@@ -77,8 +78,10 @@ def _store_ozon_message(db, chat: Chat, m: dict, cfg: dict) -> Message | None:
 
     ctx = m.get("context") or {}
     order_number = ctx.get("order_number") or ctx.get("posting_number")
-    if order_number and (not chat.order or not chat.order.posting_number):
-        services.link_chat_to_posting(db, chat, str(order_number))
+    if not chat.order or not chat.order.posting_number:
+        for number in [order_number] + ORDER_NO_RE.findall(m["text"] or "" if author == "customer" else ""):
+            if number and services.link_chat_to_posting(db, chat, str(number)):
+                break
     sku = str(ctx.get("sku") or "")
     flt = product_filter(cfg)
     order_ok = bool(chat.order and chat.order.posting_number)  # заказ загружен — значит прошёл фильтр
@@ -316,7 +319,80 @@ def sync_orders(cfg: dict) -> None:
                     services.send_text(db, cfg, chat, cfg["bot"]["greeting"], "bot")
                     order.status = "collecting"
                     db.commit()
+    relink_chats()
+    if cfg["ozon"].get("link_via_start_chat"):
+        link_orders_via_start_chat(cfg, client)
     STATUS["last_orders_sync"] = utcnow()
+
+
+ACTIVE_POSTING = {"awaiting_registration", "awaiting_approve", "awaiting_packaging", "awaiting_deliver",
+                  "acceptance_in_progress"}
+
+
+def link_orders_via_start_chat(cfg: dict, client, limit: int = 30) -> int:
+    """Для заказов без чата спрашивает у Ozon чат отправления (/v1/chat/start) и привязывает его."""
+    linked = 0
+    with SessionLocal() as db:
+        orders = (db.query(Order).filter(Order.posting_number.isnot(None), Order.ozon_status.in_(ACTIVE_POSTING),
+                                         ~Order.chats.any()).order_by(Order.id.desc()).limit(limit).all())
+        for order in orders:
+            try:
+                chat_id = client.start_chat(order.posting_number, allow_in_dry_run=True)
+            except OzonError as e:
+                _set_error(f"Чат отправления {order.posting_number}: {e}")
+                continue
+            if not chat_id:
+                continue
+            chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first()
+            if chat and chat.order and chat.order.posting_number and chat.order_id != order.id:
+                continue  # чат покупателя уже ведёт другой его заказ — не перепривязываем
+            if not chat:
+                chat = Chat(ozon_chat_id=chat_id, source="ozon", chat_type="BUYER_SELLER", mode="bot")
+                db.add(chat)
+                db.flush()
+            services.link_chat_to_posting(db, chat, order.posting_number)
+            services.add_note(db, chat, f"🔗 Чат найден через Ozon по отправлению {order.posting_number}")
+            db.commit()
+            try:
+                sync_chat_history(db, cfg, chat, client)
+            except OzonError as e:
+                _set_error(f"История чата {chat_id}: {e}")
+            linked += 1
+    if linked:
+        log.info("Найдено чатов через /v1/chat/start: %s", linked)
+    return linked
+
+
+# номер заказа/отправления Ozon в тексте клиента: 0122581625-0235 или 92662541-0161-1
+ORDER_NO_RE = re.compile(r"(?<![\d-])\d{8,10}-\d{4}(?:-\d{1,2})?(?![\d-])")
+
+
+def relink_chats() -> int:
+    """Привязывает к отправлениям чаты, которые пришли раньше, чем загрузились заказы.
+
+    Ozon не сообщает номер отправления в списке чатов: берём его из context сообщений
+    (order_number / posting_number) или из номера, который клиент написал сам.
+    """
+    linked = 0
+    with SessionLocal() as db:
+        chats = (db.query(Chat).outerjoin(Order, Chat.order_id == Order.id)
+                 .filter(Chat.source == "ozon", (Chat.order_id.is_(None)) | (Order.posting_number.is_(None))).all())
+        for chat in chats:
+            numbers = []
+            for msg in reversed(chat.messages):
+                ctx = (msg.raw or {}).get("context") if isinstance(msg.raw, dict) else None
+                numbers += [str(ctx.get(k)) for k in ("posting_number", "order_number") if ctx and ctx.get(k)]
+                if msg.author == "customer":
+                    numbers += ORDER_NO_RE.findall(msg.text or "")
+            for number in dict.fromkeys(numbers):
+                if services.link_chat_to_posting(db, chat, number):
+                    services.add_note(db, chat, f"🔗 Чат привязан к отправлению {chat.order.posting_number}")
+                    db.commit()
+                    linked += 1
+                    break
+    if linked:
+        log.info("Привязано чатов к отправлениям: %s", linked)
+    return linked
 
 
 # ---------- бот ----------
