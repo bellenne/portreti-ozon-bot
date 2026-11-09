@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Заказ {{ order.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Заказ {{ order.title }} <span class="badge st-{{ order.status }}">{{ order.status_label }}</span></h1>
+  <div class="head-actions">
+    {% for c in order.chats %}<a class="btn" href="/chats/{{ c.id }}">💬 Чат{% if order.chats|length > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+    {% if order.client_photos %}<a class="btn primary" href="/orders/{{ order.id }}/photos.zip">⬇ Фото и ТЗ (zip)</a>{% endif %}
+  </div>
+</div>
+
+<div class="grid2 wide-left">
+  <form method="post" class="card form">
+    <h2>Данные для портрета</h2>
+    {% if missing %}<div class="flash warn small">Не хватает: {{ missing|join(', ') }}</div>{% else %}<div class="flash ok small">Все данные собраны</div>{% endif %}
+    {% for f in cfg.bot.fields %}
+    <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}
+      <textarea name="field_{{ f.key }}" rows="2">{{ order.details.get(f.key, '') }}</textarea>
+    </label>
+    {% endfor %}
+    {% set known = cfg.bot.fields|map(attribute='key')|list %}
+    {% for k, v in order.details.items() if k not in known %}
+    <p class="small muted">{{ k }}: {{ v }}</p>
+    {% endfor %}
+    <div class="row">
+      <label>Согласование макета
+        <select name="layout_approval">
+          <option value="" {{ 'selected' if order.layout_approval is none }}>не известно</option>
+          <option value="1" {{ 'selected' if order.layout_approval == true }}>нужно согласовать</option>
+          <option value="0" {{ 'selected' if order.layout_approval == false }}>не нужно</option>
+        </select>
+      </label>
+      <label>Статус
+        <select name="status">
+          {% for k, v in ORDER_STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if order.status == k }}>{{ v }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <label class="check"><input type="checkbox" name="photos_done" value="1" {{ 'checked' if order.photos_done }}> Клиент прислал все фото</label>
+    <label>Заметки менеджера <textarea name="manager_notes" rows="3">{{ order.manager_notes }}</textarea></label>
+    <button class="btn primary">Сохранить</button>
+  </form>
+
+  <div>
+    <section class="card">
+      <h2>Фото клиента ({{ order.photos_received|length }})</h2>
+      {% set on_check = order.photos_on_moderation|length %}{% set blocked = order.photos_blocked|length %}
+      {% if on_check %}<div class="flash warn small">🕓 {{ on_check }} фото Ozon скрыл на время проверки — скачаем автоматически, когда проверка закончится. Бот не передаст заказ в работу, пока их ждёт.</div>{% endif %}
+      {% if blocked %}<div class="flash error small">🚫 {{ blocked }} фото не прошли проверку Ozon — попросите клиента прислать их ещё раз.</div>{% endif %}
+      {% if order.client_photos %}
+      <div class="gallery">
+        {% for a in order.client_photos %}
+        <figure>
+          {% if a.local_path %}<a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>
+          {% elif a.on_moderation %}<span class="img-stub">🕓 На проверке Ozon</span>
+          {% elif a.blocked %}<span class="img-stub bad">🚫 Не прошло проверку</span>
+          {% elif a.download_failed %}<span class="img-stub bad" title="{{ a.download_error }}">⚠ Не скачалось</span>
+          {% else %}<a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>{% endif %}
+          <figcaption>{{ a.created_at|dt('%d.%m %H:%M') }}
+            <form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/toggle"><button class="link small" title="Не считать фото клиента">✕</button></form>
+          </figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+      {% else %}<p class="muted">Фото пока нет</p>{% endif %}
+      {% if other_files %}
+      <h3>Другие файлы</h3>
+      <ul class="files">
+        {% for a in other_files %}<li><a href="/media/{{ a.id }}" target="_blank">{{ a.filename or ('файл ' ~ a.id) }}</a> <span class="muted small">{{ a.message.author_label }} · {{ a.created_at|dt }}</span>
+          {% if a.is_image and a.message.author == 'customer' %}<form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/toggle" class="inline"><button class="link small">+ в фото клиента</button></form>{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    <section class="card" id="layout">
+      <h2>Макет</h2>
+      {% for job in order.image_jobs|reverse %}
+      <div class="job {{ 'job-old' if not loop.first }}">
+        <div class="job-head">
+          <b>Задание #{{ job.id }}</b>
+          <span class="badge {{ 'st-ready' if job.status == 'completed' else ('hot' if job.status in ['failed', 'unknown'] else 'st-generating') }}">{{ job.status_label }}</span>
+          <span class="muted small">{{ job.width_cm|round(1) }}×{{ job.height_cm|round(1) }} см · {{ job.model }}{% if job.skip_generation %} · без генерации{% endif %} · {{ job.created_at|dt('%d.%m %H:%M') }}</span>
+        </div>
+        {% if job.error %}<p class="err small">{{ job.error }}</p>{% endif %}
+        {% if job.preview_path %}
+        <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
+        {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}</p>{% endif %}
+        {% endif %}
+        {% if loop.first %}
+          {% if job.status in ['pending', 'claimed'] %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/cancel"><button class="btn small">Отменить</button></form>
+          {% elif job.status == 'completed' and not job.placements %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/send" class="form">
+            <label>Текст к макету <textarea name="text" rows="2">{{ cfg.images.layout_message }}</textarea></label>
+            <div class="actions">
+              <button class="btn primary">📤 Отправить клиенту на согласование</button>
+            </div>
+          </form>
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/place" onsubmit="return confirm('Отправить печатный файл в производство без согласования с клиентом?')">
+            <button class="btn small">🖨 Согласовано — в печать</button>
+          </form>
+          {% endif %}
+        {% endif %}
+        {% for p in job.placements %}
+        <div class="placement small">
+          Размещение: <b>{{ p.status_label }}</b>
+          {% if p.mes_order_id %} · заказ MES <b>#{{ p.mes_order_id }}</b>{% endif %}
+          {% if p.mes_error %}<p class="{{ 'err' if p.status == 'mes_failed' else 'muted' }}">MES: {{ p.mes_error }}{% if p.status == 'mes' %} (повтор {{ p.mes_next_at|dt('%H:%M:%S') }}, попытка {{ p.mes_attempts }}){% endif %}</p>{% endif %}
+          {% if p.status == 'mes_failed' %}
+          <div class="actions">
+            <form method="post" action="/orders/{{ order.id }}/placement/{{ p.id }}/mes-retry"><button class="btn small">Повторить тот же запрос</button></form>
+            {% if p.mes_error_code not in ['CONFLICT', 'HTTP_409'] %}
+            <form method="post" action="/orders/{{ order.id }}/placement/{{ p.id }}/mes-retry?rebuild=1"><button class="btn small" title="Новый Idempotency-Key и актуальные данные заказа — после исправления полей или настроек">Пересобрать запрос</button></form>
+            {% else %}<p class="small muted">409: данные расходятся с уже принятой в MES позицией — нужна ручная сверка в MES.</p>{% endif %}
+          </div>
+          {% endif %}
+          <ul class="files">{% for f in p.files %}<li>{{ f.filename }} — {{ {'pending': 'ожидает', 'completed': '✓', 'failed': '✕ ' ~ (f.error or '')}[f.status] }}{% if f.instance_code %} <span class="muted">{{ f.instance_code }}</span>{% endif %}{% if f.saved_path %} <span class="muted">{{ f.saved_path }}</span>{% endif %}</li>{% endfor %}</ul>
+          {% if p.status == 'failed' %}<form method="post" action="/orders/{{ order.id }}/placement/{{ p.id }}/retry"><button class="btn small">Повторить размещение</button></form>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endfor %}
+
+      {% set last = order.last_image_job %}
+      {% if not last or not last.is_active %}
+      <details {{ 'open' if not order.image_jobs }}>
+        <summary class="btn small">{{ 'Сгенерировать новый макет' if order.image_jobs else '🎨 Сгенерировать макет' }}</summary>
+        {% if image_problems %}<p class="flash warn small">Воркер не настроен: {{ image_problems|join('; ') }}. {% if user.is_admin %}<a href="/settings?tab=images">Настройки</a>{% endif %}</p>{% endif %}
+        <form method="post" action="/orders/{{ order.id }}/image-job" class="form">
+          <p class="small muted">Фото для воркера: {{ usable_photos }}{% if order.client_photos|length > usable_photos %} из {{ order.client_photos|length }} (берутся JPG/PNG/WEBP, не больше 8){% endif %}</p>
+          <label>Инструкция <textarea name="prompt" rows="7">{{ default_prompt }}</textarea></label>
+          <div class="row">
+            <label>Ширина, см <input name="width_cm" value="{{ default_w }}"></label>
+            <label>Высота, см <input name="height_cm" value="{{ default_h }}"></label>
+            <label>Модель <select name="model">{% for k, v in image_models.items() %}<option value="{{ k }}" {{ 'selected' if cfg.images.model == k }}>{{ v }}</option>{% endfor %}</select></label>
+            <label>Промпт <select name="prompt_mode"><option value="direct" {{ 'selected' if cfg.images.prompt_mode == 'direct' }}>прямой</option><option value="vision" {{ 'selected' if cfg.images.prompt_mode == 'vision' }}>vision</option></select></label>
+          </div>
+          <label class="check"><input type="checkbox" name="skip_generation" value="1"> Фото годится для печати как есть (без платной генерации)</label>
+          <button class="btn primary">Поставить в очередь</button>
+        </form>
+      </details>
+      {% endif %}
+    </section>
+    <section class="card">
+      <h2>Ozon</h2>
+      <dl class="kv">
+        <dt>Отправление</dt><dd>{{ order.posting_number or '—' }}</dd>
+        <dt>Заказ</dt><dd>{{ order.order_number or '—' }}</dd>
+        <dt>Статус Ozon</dt><dd>{{ order.ozon_status or '—' }}</dd>
+        <dt>Товар</dt><dd>{{ order.product_name or '—' }}</dd>
+        <dt>Артикул / SKU</dt><dd>{{ order.offer_id or '—' }} / {{ order.sku or '—' }}</dd>
+        <dt>Кол-во / цена</dt><dd>{{ order.quantity }} / {{ order.price or '—' }}</dd>
+        <dt>Принят в обработку</dt><dd>{{ order.in_process_at|dt }}</dd>
+        <dt>Отгрузить до</dt><dd>{{ order.shipment_date|dt }}</dd>
+        <dt>Данные собраны</dt><dd>{{ order.completed_at|dt }}</dd>
+      </dl>
+    </section>
+  </div>
+</div>
+{% endblock %}

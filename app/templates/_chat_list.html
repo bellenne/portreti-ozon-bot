@@ -1,0 +1,19 @@
+{% for c in chats %}
+<a class="chat-item {{ 'active' if c.id == active_id }} {{ 'attn' if c.needs_attention }}" href="/chats/{{ c.id }}?f={{ f }}&q={{ q|urlencode }}">
+  <div class="row1">
+    <span class="title">{% if c.is_test %}🧪 {% endif %}{{ c.order.title if c.order and c.order.posting_number else (('Тестовый чат ' if c.is_test else 'Чат ') ~ c.id) }}</span>
+    <span class="time">{{ c.last_message_at|dt('%d.%m %H:%M') }}</span>
+  </div>
+  <div class="row2">
+    <span class="preview">{{ c.last_message_preview or '—' }}</span>
+    {% if c.unread_count %}<span class="unread">{{ c.unread_count }}</span>{% endif %}
+  </div>
+  <div class="row3">
+    <span class="badge mode-{{ c.mode }}">{{ c.mode_label }}</span>
+    {% if c.order %}<span class="badge st-{{ c.order.status }}">{{ c.order.status_label }}</span>{% endif %}
+    {% if c.needs_attention %}<span class="badge hot">внимание</span>{% endif %}
+  </div>
+</a>
+{% else %}
+<p class="muted pad">Чатов нет</p>
+{% endfor %}

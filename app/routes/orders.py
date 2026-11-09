@@ -1,0 +1,230 @@
+import io
+import zipfile
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from .. import images, mes, services
+from ..db import get_db
+from ..models import IMAGE_JOB_STATUSES, ORDER_STATUSES, Attachment, ImageJob, Order, Placement, User, utcnow
+from ..ozon import OzonError
+from ..security import current_user
+from ..settings_store import IMAGE_MODELS, get_settings
+from ..web import flash, render
+
+router = APIRouter()
+
+
+@router.get("/orders")
+def orders_page(request: Request, status: str = "", q: str = "", test: int = 0,
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = db.query(Order).filter(Order.is_test.is_(bool(test)))
+    if status:
+        query = query.filter(Order.status == status)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(Order.posting_number.like(like), Order.product_name.like(like),
+                                 Order.offer_id.like(like), Order.sku.like(like)))
+    orders = query.order_by(Order.created_at.desc()).limit(500).all()
+    cfg = get_settings(db)
+    req = [f["key"] for f in cfg["bot"].get("fields", []) if f.get("required")]
+    progress = {o.id: (sum(services.field_filled((o.details or {}).get(k)) for k in req), len(req)) for o in orders}
+    return render(request, "orders.html", orders=orders, status=status, q=q, test=test, cfg=cfg, progress=progress)
+
+
+def _get_order(db: Session, order_id: int) -> Order:
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(404, "Заказ не найден")
+    return order
+
+
+@router.get("/orders/{order_id}")
+def order_page(order_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    other_files = [a for a in order.attachments if not a.is_client_photo]
+    w, h = images.size_for_order(order, cfg)
+    return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
+                  other_files=other_files, default_prompt=images.build_prompt(order, cfg), default_w=w, default_h=h,
+                  image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
+                  usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES)
+
+
+@router.post("/orders/{order_id}")
+async def order_save(order_id: int, request: Request, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    details = dict(order.details or {})
+    for f in cfg["bot"].get("fields", []):
+        key = f"field_{f['key']}"
+        if key in form:
+            details[f["key"]] = str(form[key]).strip()
+    # Поля, которых больше нет в анкете, сохраняем как есть
+    order.details = details
+    status = str(form.get("status", order.status))
+    if status in ORDER_STATUSES and status != order.status:
+        order.status = status
+        if status == "ready" and not order.completed_at:
+            order.completed_at = utcnow()
+    la = str(form.get("layout_approval", ""))
+    order.layout_approval = True if la == "1" else False if la == "0" else None
+    order.photos_done = form.get("photos_done") == "1"
+    order.manager_notes = str(form.get("manager_notes", "")).strip()
+    db.commit()
+    flash(request, "Заказ сохранён")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+@router.post("/orders/{order_id}/photo/{att_id}/toggle")
+def toggle_photo(order_id: int, att_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    att = db.get(Attachment, att_id)
+    if not att or att.order_id != order_id:
+        raise HTTPException(404)
+    att.is_client_photo = not att.is_client_photo
+    db.commit()
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)
+
+
+@router.get("/orders/{order_id}/photos.zip")
+def photos_zip(order_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for i, att in enumerate(order.client_photos, 1):
+            p = services.attachment_path(att)
+            if p:
+                zf.write(p, f"{i:02d}_{p.name}")
+        summary = services.order_summary(order, get_settings(db))
+        if order.manager_notes:
+            summary += f"\n\nЗаметки менеджера:\n{order.manager_notes}"
+        zf.writestr("zakaz.txt", f"Заказ {order.title}\n{order.product_name}\n\n{summary}\n")
+    buf.seek(0)
+    name = (order.posting_number or f"order_{order.id}").replace("/", "_")
+    return StreamingResponse(buf, media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+
+@router.get("/media/{att_id}")
+def media(att_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    att = db.get(Attachment, att_id)
+    if not att:
+        raise HTTPException(404)
+    path = services.attachment_path(att)
+    if not path and (att.on_moderation or att.blocked):
+        # во время проверки Ozon отдаёт заглушку — не скачиваем и не сохраняем её
+        raise HTTPException(404, "Изображение на проверке Ozon" if att.on_moderation else "Ozon не пропустил изображение")
+    if not path and att.url and services.ozon_configured(get_settings(db)):
+        ok = services.fetch_attachment(db, get_settings(db), att)
+        db.commit()
+        if not ok:
+            raise HTTPException(502, f"Не удалось скачать файл из Ozon: {att.download_error}")
+        path = services.attachment_path(att)
+    if not path:
+        raise HTTPException(404)
+    return FileResponse(path, media_type=att.mime or None, filename=att.filename or path.name,
+                        content_disposition_type="inline")
+
+
+# ---------- макеты (FolioImageWorker) ----------
+
+def _get_job(db: Session, order_id: int, job_id: int) -> ImageJob:
+    job = db.get(ImageJob, job_id)
+    if not job or job.order_id != order_id:
+        raise HTTPException(404, "Задание не найдено")
+    return job
+
+
+def _float(v, default: float) -> float:
+    try:
+        return float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return default
+
+
+@router.post("/orders/{order_id}/image-job")
+async def image_job_create(order_id: int, request: Request, user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    w, h = images.size_for_order(order, cfg)
+    width, height = _float(form.get("width_cm"), w), _float(form.get("height_cm"), h)
+    model = str(form.get("model", ""))
+    try:
+        if not (1 <= width <= 300 and 1 <= height <= 300):
+            raise images.ImageJobError("Размер должен быть от 1 до 300 см")
+        job = images.create_job(db, order, cfg, user, prompt=str(form.get("prompt", "")),
+                                width_cm=width, height_cm=height,
+                                model=model if model in IMAGE_MODELS else None,
+                                prompt_mode="vision" if form.get("prompt_mode") == "vision" else "direct",
+                                skip_generation=form.get("skip_generation") == "1")
+        flash(request, f"Задание #{job.id} поставлено в очередь воркера")
+    except images.ImageJobError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/image-job/{job_id}/{action}")
+async def image_job_action(order_id: int, job_id: int, action: str, request: Request,
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    job = _get_job(db, order_id, job_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    try:
+        if action == "cancel":
+            images.cancel_job(db, job)
+            flash(request, "Задание отменено")
+        elif action == "send":
+            images.send_layout(db, cfg, job, user, str(form.get("text", "")).strip() or None)
+            flash(request, "Макет отправлен клиенту")
+        elif action == "place":
+            images.approve_and_place(db, cfg, job, user, "вручную")
+            flash(request, "Файлы поставлены в очередь на размещение")
+        else:
+            raise HTTPException(404)
+    except images.ImageJobError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/placement/{placement_id}/retry")
+def placement_retry(order_id: int, placement_id: int, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    p = db.get(Placement, placement_id)
+    if not p or p.job.order_id != order_id:
+        raise HTTPException(404)
+    try:
+        images.retry_placement(db, p)
+        flash(request, "Размещение повторяется")
+    except images.ImageJobError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/placement/{placement_id}/mes-retry")
+def placement_mes_retry(order_id: int, placement_id: int, request: Request, rebuild: int = 0,
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    p = db.get(Placement, placement_id)
+    if not p or p.job.order_id != order_id:
+        raise HTTPException(404)
+    try:
+        mes.retry(db, get_settings(db), p, rebuild=bool(rebuild))
+        flash(request, "Запрос в MES будет отправлен повторно")
+    except mes.MesError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)
+
+
+@router.get("/image-jobs/{job_id}/preview")
+def job_preview(job_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    job = db.get(ImageJob, job_id)
+    path = images.preview_file(job) if job else None
+    if not path:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline",
+                        filename=f"maket_{job_id}.jpg")

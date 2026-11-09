@@ -1,0 +1,353 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+ROLES = {"admin": "Администратор", "manager": "Менеджер"}
+
+ORDER_STATUSES = {
+    "new": "Новый",
+    "collecting": "Сбор данных",
+    "ready": "Данные собраны",
+    "generating": "Генерация макета",
+    "layout_ready": "Макет готов (проверка)",
+    "layout_sent": "Макет на согласовании",
+    "approved": "Макет согласован",
+    "placed": "Файл в производстве",
+    "done": "Готов",
+    "cancelled": "Отменён",
+}
+
+CHAT_MODES = {"bot": "Бот", "manager": "Менеджер", "off": "Без бота"}
+
+AUTHORS = {
+    "customer": "Клиент",
+    "bot": "Бот",
+    "manager": "Менеджер",
+    "seller": "Продавец (Ozon)",
+    "support": "Ozon",
+    "system": "Система",
+}
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(128), default="")
+    password_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(16), default="manager")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    @property
+    def display_name(self) -> str:
+        return self.full_name or self.username
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    posting_number: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    order_number: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    ozon_status: Mapped[str] = mapped_column(String(64), default="")
+    product_name: Mapped[str] = mapped_column(Text, default="")
+    offer_id: Mapped[str] = mapped_column(String(128), default="")
+    sku: Mapped[str] = mapped_column(String(64), default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    price: Mapped[str] = mapped_column(String(32), default="")
+    in_process_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    shipment_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    status: Mapped[str] = mapped_column(String(32), default="new", index=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)  # ответы анкеты: key -> value
+    photos_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    layout_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    manager_notes: Mapped[str] = mapped_column(Text, default="")
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False)
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    chats: Mapped[list["Chat"]] = relationship(back_populates="order")
+    attachments: Mapped[list["Attachment"]] = relationship(back_populates="order", order_by="Attachment.id")
+    image_jobs: Mapped[list["ImageJob"]] = relationship(back_populates="order", order_by="ImageJob.id")
+
+    @property
+    def status_label(self) -> str:
+        return ORDER_STATUSES.get(self.status, self.status)
+
+    @property
+    def client_photos(self) -> list["Attachment"]:
+        return [a for a in self.attachments if a.is_client_photo]
+
+    @property
+    def photos_received(self) -> list["Attachment"]:
+        """Фото, которые клиент прислал и которые не отклонены Ozon (в т.ч. ещё на проверке)."""
+        return [a for a in self.client_photos if not a.blocked and not a.download_failed]
+
+    @property
+    def photos_waiting(self) -> list["Attachment"]:
+        return [a for a in self.client_photos if a.waiting]
+
+    @property
+    def photos_on_moderation(self) -> list["Attachment"]:
+        return [a for a in self.client_photos if a.on_moderation]
+
+    @property
+    def photos_blocked(self) -> list["Attachment"]:
+        return [a for a in self.client_photos if a.blocked]
+
+    @property
+    def last_image_job(self) -> "ImageJob | None":
+        return self.image_jobs[-1] if self.image_jobs else None
+
+    @property
+    def title(self) -> str:
+        return self.posting_number or (f"Тестовый #{self.id}" if self.is_test else f"Без отправления #{self.id}")
+
+
+class Chat(Base):
+    __tablename__ = "chats"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ozon_chat_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    source: Mapped[str] = mapped_column(String(16), default="ozon")  # ozon | test
+    chat_type: Mapped[str] = mapped_column(String(64), default="")
+    ozon_status: Mapped[str] = mapped_column(String(32), default="")
+    mode: Mapped[str] = mapped_column(String(16), default="bot")  # bot | manager | off
+    handoff_reason: Mapped[str] = mapped_column(Text, default="")
+    needs_attention: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    assigned_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+
+    unread_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_ozon_message_id: Mapped[str] = mapped_column(String(64), default="")
+    last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    last_customer_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_message_preview: Mapped[str] = mapped_column(String(255), default="")
+    processed_upto_id: Mapped[int] = mapped_column(Integer, default=0)  # локальный Message.id
+    bot_replies: Mapped[int] = mapped_column(Integer, default=0)
+    bot_errors: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    order: Mapped[Order | None] = relationship(back_populates="chats")
+    assigned_user: Mapped[User | None] = relationship()
+    messages: Mapped[list["Message"]] = relationship(
+        back_populates="chat", order_by="Message.id", cascade="all, delete-orphan"
+    )
+
+    @property
+    def mode_label(self) -> str:
+        return CHAT_MODES.get(self.mode, self.mode)
+
+    @property
+    def is_test(self) -> bool:
+        return self.source == "test"
+
+    @property
+    def is_buyer_chat(self) -> bool:
+        return self.is_test or "buyer" in (self.chat_type or "").lower() or not self.chat_type
+
+
+class Message(Base):
+    __tablename__ = "messages"
+    __table_args__ = (UniqueConstraint("chat_id", "ozon_message_id", name="uq_chat_ozon_msg"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chat_id: Mapped[int] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), index=True)
+    ozon_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    author: Mapped[str] = mapped_column(String(16))  # customer|bot|manager|seller|support|system
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    send_status: Mapped[str] = mapped_column(String(16), default="ok")  # ok | error | local
+    error: Mapped[str] = mapped_column(Text, default="")
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    chat: Mapped[Chat] = relationship(back_populates="messages")
+    user: Mapped[User | None] = relationship()
+    attachments: Mapped[list["Attachment"]] = relationship(
+        back_populates="message", order_by="Attachment.id", cascade="all, delete-orphan"
+    )
+
+    @property
+    def author_label(self) -> str:
+        if self.author == "manager" and self.user:
+            return self.user.display_name
+        return AUTHORS.get(self.author, self.author)
+
+    @property
+    def is_outgoing(self) -> bool:
+        return self.author in ("bot", "manager", "seller")
+
+
+class Attachment(Base):
+    __tablename__ = "attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    url: Mapped[str] = mapped_column(Text, default="")
+    local_path: Mapped[str] = mapped_column(Text, default="")
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    mime: Mapped[str] = mapped_column(String(128), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    is_client_photo: Mapped[bool] = mapped_column(Boolean, default=False)
+    download_error: Mapped[str] = mapped_column(Text, default="")
+    download_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Модерация изображений Ozon: "" (нет данных) | pending (скрыто на время проверки) | ok | blocked
+    moderation: Mapped[str] = mapped_column(String(16), default="")
+    moderation_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    moderation_alerted: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    message: Mapped[Message] = relationship(back_populates="attachments")
+    order: Mapped[Order | None] = relationship(back_populates="attachments")
+
+    @property
+    def is_image(self) -> bool:
+        if self.mime:
+            return self.mime.startswith("image/")
+        name = (self.filename or self.url).lower()
+        return name.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".bmp")) or "/chat/file/" in name
+
+    MAX_DOWNLOAD_ATTEMPTS = 8
+
+    @property
+    def on_moderation(self) -> bool:
+        return self.moderation == "pending"
+
+    @property
+    def blocked(self) -> bool:
+        return self.moderation == "blocked"
+
+    @property
+    def download_failed(self) -> bool:
+        return not self.local_path and self.download_attempts >= self.MAX_DOWNLOAD_ATTEMPTS
+
+    @property
+    def waiting(self) -> bool:
+        """Файл ещё не у нас: Ozon проверяет изображение или скачивание не завершено."""
+        return not self.local_path and not self.blocked and not self.download_failed and bool(self.url)
+
+
+IMAGE_JOB_STATUSES = {
+    "pending": "В очереди бота",
+    "claimed": "Передано воркеру",
+    "queued": "В очереди воркера",
+    "generating": "Генерация",
+    "composing": "Сборка макета",
+    "completed": "Готово",
+    "failed": "Ошибка",
+    "unknown": "Неизвестный исход (проверить вручную)",
+    "cancelled": "Отменено",
+}
+
+
+class ImageJob(Base):
+    """Задание для FolioImageWorker (id — номер задания в терминах Folio API)."""
+    __tablename__ = "image_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    worker_id: Mapped[str] = mapped_column(String(36), unique=True)  # UUID задания у воркера
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    prompt_mode: Mapped[str] = mapped_column(String(16), default="direct")
+    width_cm: Mapped[float] = mapped_column(default=30)
+    height_cm: Mapped[float] = mapped_column(default=40)
+    skip_generation: Mapped[bool] = mapped_column(Boolean, default=False)
+    offer_label: Mapped[str] = mapped_column(String(128), default="")
+    order_label: Mapped[str] = mapped_column(String(128), default="")
+    input_token: Mapped[str] = mapped_column(String(64), unique=True)
+    input_attachment_ids: Mapped[list] = mapped_column(JSON, default=list)
+    claimed_by: Mapped[str] = mapped_column(String(36), default="")  # X-Folio-Worker-Id
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    print_file: Mapped[str] = mapped_column(Text, default="")
+    preview_path: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    layout_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    order: Mapped[Order] = relationship(back_populates="image_jobs")
+    placements: Mapped[list["Placement"]] = relationship(back_populates="job", order_by="Placement.id")
+
+    @property
+    def status_label(self) -> str:
+        return IMAGE_JOB_STATUSES.get(self.status, self.status)
+
+    @property
+    def is_active(self) -> bool:
+        return self.status in ("pending", "claimed", "queued", "generating", "composing")
+
+
+class Placement(Base):
+    """Размещение печатных файлов в производственной папке воркера (action place_print_files)."""
+    __tablename__ = "placements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("image_jobs.id"), index=True)
+    operation_id: Mapped[str] = mapped_column(String(36), unique=True)
+    claim_token: Mapped[str] = mapped_column(String(36))
+    layout_version: Mapped[str] = mapped_column(String(64))
+    worker_instance_id: Mapped[str] = mapped_column(String(36))
+    files: Mapped[list] = mapped_column(JSON, default=list)  # [{serial, instance_code, layout_key, filename, status, ...}]
+    pending_serials: Mapped[list] = mapped_column(JSON, default=list)
+    # mes — ждём имена файлов от MES | mes_failed | pending — выдано воркеру | finished | failed
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    # Заказ в MES (POST /api/v1/folio/orders). Запрос сохраняется до отправки и повторяется без изменений.
+    mes_idempotency_key: Mapped[str] = mapped_column(String(36), default="")
+    mes_payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    mes_order_id: Mapped[str] = mapped_column(String(64), default="")
+    mes_error: Mapped[str] = mapped_column(Text, default="")
+    mes_error_code: Mapped[str] = mapped_column(String(32), default="")
+    mes_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    mes_next_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    job: Mapped[ImageJob] = relationship(back_populates="placements")
+
+    @property
+    def status_label(self) -> str:
+        return PLACEMENT_STATUSES.get(self.status, self.status)
+
+
+PLACEMENT_STATUSES = {
+    "mes": "создаём заказ в MES",
+    "mes_failed": "ошибка MES",
+    "pending": "воркер размещает файлы",
+    "finished": "готово",
+    "failed": "ошибка размещения",
+}

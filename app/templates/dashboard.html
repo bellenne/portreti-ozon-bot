@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Обзор{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Обзор</h1>
+  <form method="post" action="/chats/sync/now"><button class="btn">⟳ Синхронизировать с Ozon</button></form>
+</div>
+
+{% if default_pw %}<div class="flash error">Вы используете пароль по умолчанию «admin». <a href="/profile">Смените его</a>.</div>{% endif %}
+{% if not ozon_ok %}<div class="flash warn">Интеграция с Ozon не настроена. {% if user.is_admin %}<a href="/settings?tab=ozon">Указать Client-Id и Api-Key</a>.{% endif %} Пока можно проверить бота в <a href="/chats?f=test">тестовом чате</a>.</div>{% endif %}
+{% if not cfg.bot.enabled %}<div class="flash warn">Бот выключен для чатов Ozon — сообщения клиентов попадают менеджерам. {% if user.is_admin %}<a href="/settings?tab=bot">Включить</a>{% endif %}</div>{% endif %}
+
+<div class="stats">
+  <a class="stat {{ 'hot' if stats.attention }}" href="/chats?f=attention"><b>{{ stats.attention }}</b><span>чатов требуют внимания</span></a>
+  <a class="stat" href="/chats"><b>{{ stats.chats }}</b><span>чатов Ozon</span></a>
+  <a class="stat" href="/chats?f=bot"><b>{{ stats.bot_chats }}</b><span>ведёт бот</span></a>
+  <a class="stat" href="/orders?status=ready"><b>{{ by_status.get('ready', 0) }}</b><span>заказов с собранными данными</span></a>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <h2>Требуют внимания</h2>
+    {% if attention %}
+    <table class="table">
+      <tr><th>Чат</th><th>Причина</th><th>Последнее</th></tr>
+      {% for c in attention %}
+      <tr>
+        <td><a href="/chats/{{ c.id }}">{{ c.order.title if c.order else ('Тест ' if c.is_test else 'Чат ') ~ c.id }}</a></td>
+        <td>{{ c.handoff_reason or 'новые сообщения' }}</td>
+        <td class="nowrap">{{ c.last_message_at|dt }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">Всё обработано 👌</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Заказы по статусам</h2>
+    <table class="table">
+      {% for key, label in ORDER_STATUSES.items() %}
+      <tr><td><a href="/orders?status={{ key }}"><span class="badge st-{{ key }}">{{ label }}</span></a></td><td class="num">{{ by_status.get(key, 0) }}</td></tr>
+      {% endfor %}
+    </table>
+    <h2>Фоновый процесс</h2>
+    <table class="table small">
+      <tr><td>Состояние</td><td>{{ 'работает' if worker.running else 'остановлен' }}</td></tr>
+      <tr><td>Опрос чатов</td><td>{{ worker.last_chats_sync|dt('%d.%m %H:%M:%S') }}</td></tr>
+      <tr><td>Синхр. заказов</td><td>{{ worker.last_orders_sync|dt('%d.%m %H:%M:%S') }}</td></tr>
+      <tr><td>Бот</td><td>{{ worker.last_bot_run|dt('%d.%m %H:%M:%S') }}</td></tr>
+      <tr><td>Воркер изображений</td><td>{% if not cfg.images.enabled %}выключен{% elif image_worker.at %}{{ image_worker.at|dt('%d.%m %H:%M:%S') }} · {{ image_worker.provider or '—' }}{% else %}ещё не подключался{% endif %}{% if image_queue %} · в очереди: {{ image_queue }}{% endif %}</td></tr>
+      {% if worker.last_error %}<tr><td>Последняя ошибка</td><td class="err">{{ worker.last_error_at|dt('%d.%m %H:%M:%S') }} — {{ worker.last_error }}</td></tr>{% endif %}
+    </table>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% for m in messages %}
+{% if m.author == 'system' %}
+<div class="msg note" data-id="{{ m.id }}"><span>{{ m.text }}</span> <time>{{ m.created_at|dt('%d.%m %H:%M') }}</time></div>
+{% else %}
+<div class="msg {{ 'out' if m.is_outgoing else 'in' }} a-{{ m.author }}" data-id="{{ m.id }}">
+  <div class="meta">{{ m.author_label }} · <time>{{ m.created_at|dt('%d.%m %H:%M') }}</time>
+    {% if m.send_status == 'error' %}<span class="err" title="{{ m.error }}">⚠ не отправлено</span>{% endif %}
+    {% if m.send_status == 'dry_run' %}<span class="dry" title="Тестовый режим: клиент этого сообщения не видел">🧪 не отправлено (тест)</span>{% endif %}</div>
+  {% if m.attachments %}
+  <div class="atts">
+    {% for a in m.attachments %}
+      {% if not a.local_path and a.on_moderation %}
+      <span class="img-stub" title="Ozon проверяет изображение. Скачаем автоматически после проверки.">🕓 Скрыто Ozon<br>на время проверки</span>
+      {% elif not a.local_path and a.blocked %}
+      <span class="img-stub bad" title="Изображение не прошло проверку Ozon">🚫 Ozon не пропустил<br>изображение</span>
+      {% elif not a.local_path and a.download_failed %}
+      <span class="img-stub bad" title="{{ a.download_error }}">⚠ Не удалось<br>скачать</span>
+      {% elif a.is_image %}
+      <a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy" alt="{{ a.filename }}"></a>
+      {% else %}
+      <a class="file" href="/media/{{ a.id }}" target="_blank">📎 {{ a.filename or 'файл' }}</a>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if m.text %}<div class="text">{{ m.text }}</div>{% endif %}
+</div>
+{% endif %}
+{% endfor %}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Портреты{% endblock %} · Ozon-бот</title>
+  <link rel="stylesheet" href="/static/style.css?v=1">
+</head>
+<body>
+{% if user %}
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">🎨 Портреты <small>Ozon-бот</small></div>
+    <nav>
+      {% set p = request.url.path %}
+      <a href="/" class="{{ 'active' if p == '/' }}">Обзор</a>
+      <a href="/chats" class="{{ 'active' if p.startswith('/chats') }}">Чаты</a>
+      <a href="/orders" class="{{ 'active' if p.startswith('/orders') }}">Заказы</a>
+      {% if user.is_admin %}
+      <a href="/users" class="{{ 'active' if p.startswith('/users') }}">Пользователи</a>
+      <a href="/settings" class="{{ 'active' if p.startswith('/settings') }}">Настройки</a>
+      {% endif %}
+    </nav>
+    <div class="me">
+      <a href="/profile">{{ user.display_name }}</a>
+      <span class="muted">{{ ROLES[user.role] }}</span>
+      <form method="post" action="/logout"><button class="link">Выйти</button></form>
+    </div>
+  </aside>
+  <main class="content {% block main_class %}{% endblock %}">
+    {% if dry_run() %}<div class="dry-banner">🧪 Тестовый режим: бот только записывает, что ответил бы. В Ozon ничего не отправляется.{% if user.is_admin %} <a href="/settings?tab=ozon">Настройки</a>{% endif %}</div>{% endif %}
+    {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.text }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+  {% block bare %}{% endblock %}
+{% endif %}
+<script src="/static/app.js?v=1"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

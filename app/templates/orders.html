@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Заказы{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Заказы</h1>
+  <form method="get" action="/orders" class="filters">
+    <select name="status" onchange="this.form.submit()">
+      <option value="">Все статусы</option>
+      {% for k, v in ORDER_STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if status == k }}>{{ v }}</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ q }}" placeholder="Отправление, товар, артикул">
+    <label class="check"><input type="checkbox" name="test" value="1" {{ 'checked' if test }} onchange="this.form.submit()"> тестовые</label>
+    <button class="btn">Найти</button>
+  </form>
+</div>
+<div class="card flush">
+<table class="table orders">
+  <thead><tr><th>Отправление</th><th>Товар</th><th>Статус</th><th>Фото</th><th>Анкета</th><th>Макет</th><th>Отгрузка</th><th>Создан</th></tr></thead>
+  <tbody>
+  {% for o in orders %}
+  <tr onclick="location='/orders/{{ o.id }}'" class="clickable">
+    <td><a href="/orders/{{ o.id }}">{{ o.title }}</a>{% if o.ozon_status %}<div class="muted small">{{ o.ozon_status }}</div>{% endif %}</td>
+    <td class="small">{{ o.product_name|truncate(70) }}{% if o.offer_id %}<div class="muted">{{ o.offer_id }}</div>{% endif %}</td>
+    <td><span class="badge st-{{ o.status }}">{{ o.status_label }}</span></td>
+    <td class="num">{{ o.client_photos|length }}{% if o.photos_done %} ✓{% endif %}</td>
+    <td class="num">{{ progress[o.id][0] }}/{{ progress[o.id][1] }}</td>
+    <td>{{ '—' if o.layout_approval is none else ('нужно' if o.layout_approval else 'нет') }}</td>
+    <td class="nowrap small">{{ o.shipment_date|dt('%d.%m.%Y') }}</td>
+    <td class="nowrap small">{{ o.created_at|dt('%d.%m %H:%M') }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="muted pad">Заказов нет. Заказы загружаются из Ozon по выбранным товарам или создаются из чатов.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

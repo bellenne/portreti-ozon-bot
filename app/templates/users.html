@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Пользователи{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Пользователи</h1></div>
+<div class="grid2 wide-left">
+  <section class="card flush">
+    <table class="table">
+      <thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Активен</th><th>Новый пароль</th><th></th></tr></thead>
+      {% for u in users %}
+      <tr>
+        <td><b>{{ u.username }}</b><div class="muted small">вход: {{ u.last_login_at|dt }}</div></td>
+        <td><input form="u{{ u.id }}" name="full_name" value="{{ u.full_name }}"></td>
+        <td><select form="u{{ u.id }}" name="role">{% for k, v in ROLES.items() %}<option value="{{ k }}" {{ 'selected' if u.role == k }}>{{ v }}</option>{% endfor %}</select></td>
+        <td><input form="u{{ u.id }}" type="checkbox" name="is_active" value="1" {{ 'checked' if u.is_active }}></td>
+        <td><input form="u{{ u.id }}" name="password" type="password" placeholder="не менять" autocomplete="new-password"></td>
+        <td><form method="post" action="/users/{{ u.id }}" id="u{{ u.id }}"><button class="btn small">Сохранить</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </section>
+  <form method="post" action="/users" class="card form">
+    <h2>Новый пользователь</h2>
+    <label>Логин <input name="username" required></label>
+    <label>Имя <input name="full_name"></label>
+    <label>Пароль <input name="password" type="password" required minlength="6" autocomplete="new-password"></label>
+    <label>Роль <select name="role"><option value="manager">Менеджер</option><option value="admin">Администратор</option></select></label>
+    <p class="muted small">Менеджер: чаты и заказы. Администратор: дополнительно настройки интеграций и пользователи.</p>
+    <button class="btn primary">Создать</button>
+  </form>
+</div>
+{% endblock %}

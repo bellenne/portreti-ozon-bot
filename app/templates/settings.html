@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}Настройки{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Настройки</h1></div>
+<div class="tabs">
+  {% for key, label in tabs.items() %}<a href="/settings?tab={{ key }}" class="{{ 'active' if tab == key }}">{{ label }}</a>{% endfor %}
+</div>
+
+{% if tab == 'ozon' %}{% set o = cfg.ozon %}
+<form method="post" action="/settings/ozon" class="card form">
+  <h2>Интеграция с Ozon Seller API</h2>
+  <p class="muted small">Ключ создаётся в личном кабинете продавца: Настройки → API-ключи. Нужны права на «Чаты» и «Заказы FBS/rFBS». Для работы с чатами нужна подписка Premium Plus/Pro.</p>
+  <div class="row">
+    <label>Client-Id <input name="client_id" value="{{ o.client_id }}" autocomplete="off"></label>
+    <label>Api-Key <input name="api_key" type="password" placeholder="{{ '•••••• сохранён (оставьте пустым, чтобы не менять)' if o.api_key else 'не задан' }}" autocomplete="new-password"></label>
+  </div>
+  <label>Адрес API <input name="base_url" value="{{ o.base_url }}"></label>
+  <h3>Чаты</h3>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="poll_enabled" value="1" {{ 'checked' if o.poll_enabled }}> Опрашивать чаты</label>
+    <label>Интервал опроса, сек <input type="number" name="poll_interval" value="{{ o.poll_interval }}" min="5"></label>
+  </div>
+  <label class="check"><input type="checkbox" name="mark_read" value="1" {{ 'checked' if o.mark_read }}> Отмечать сообщения прочитанными в Ozon после ответа</label>
+  <label class="check"><input type="checkbox" name="dry_run" value="1" {{ 'checked' if o.dry_run }}> 🧪 <b>Тестовый режим</b> — бот читает чаты и заказы и записывает, что ответил бы, но в Ozon ничего не отправляется (сообщения, файлы, отметки о прочтении), макеты и заказы MES не создаются</label>
+  <h3>Заказы</h3>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="orders_sync_enabled" value="1" {{ 'checked' if o.orders_sync_enabled }}> Загружать отправления FBS/rFBS</label>
+    <label>Интервал, сек <input type="number" name="orders_sync_interval" value="{{ o.orders_sync_interval }}" min="60"></label>
+    <label>За сколько дней <input type="number" name="orders_days" value="{{ o.orders_days }}" min="1"></label>
+  </div>
+  <label>Товары для бота — SKU или артикулы (offer_id), по одному в строке. Пусто — все товары.
+    <textarea name="product_filter" rows="4">{{ o.product_filter|join('\n') }}</textarea></label>
+  <h3>Push-уведомления (необязательно)</h3>
+  <label class="check"><input type="checkbox" name="webhook_enabled" value="1" {{ 'checked' if o.webhook_enabled }}> Принимать push-уведомления Ozon</label>
+  <p class="small">URL для кабинета Ozon (Настройки → API-ключи → Push-уведомления): <code>{{ webhook_url }}</code><br>
+    <span class="muted">Сервер должен быть доступен из интернета по HTTPS. Без push бот работает через опрос.</span></p>
+  <div class="actions">
+    <button class="btn primary">Сохранить</button>
+    <button type="button" class="btn" data-test="/settings/test/ozon">Проверить подключение</button>
+    <span class="test-result"></span>
+  </div>
+</form>
+
+{% elif tab == 'llm' %}{% set l = cfg.llm %}
+<form method="post" action="/settings/llm" class="card form">
+  <h2>ИИ-модель (OpenAI-совместимый API)</h2>
+  <p class="muted small">Подходит Ollama (<code>http://localhost:11434/v1</code>, модель <code>qwen3.5:4b</code>), vLLM, LM Studio, llama.cpp server или облачный провайдер.</p>
+  <div class="row">
+    <label>Адрес API (base URL) <input name="base_url" value="{{ l.base_url }}"></label>
+    <label>Модель <input name="model" value="{{ l.model }}"></label>
+  </div>
+  <div class="row">
+    <label>API-ключ <input name="api_key" type="password" placeholder="{{ '•••••• сохранён' if l.api_key else 'не нужен для Ollama' }}" autocomplete="new-password"></label>
+    {% if l.api_key %}<label class="check"><input type="checkbox" name="clear_api_key" value="1"> удалить ключ</label>{% endif %}
+  </div>
+  <div class="row">
+    <label>Температура <input name="temperature" value="{{ l.temperature }}"></label>
+    <label>Max tokens <input type="number" name="max_tokens" value="{{ l.max_tokens }}"></label>
+    <label>Таймаут, сек <input type="number" name="timeout" value="{{ l.timeout }}"></label>
+    <label>Сообщений истории <input type="number" name="history_messages" value="{{ l.history_messages }}"></label>
+  </div>
+  <label class="check"><input type="checkbox" name="json_mode" value="1" {{ 'checked' if l.json_mode }}> JSON-режим ответа (response_format)</label>
+  <label class="check"><input type="checkbox" name="disable_thinking" value="1" {{ 'checked' if l.disable_thinking }}> Отключать «размышления» модели (быстрее ответ)</label>
+  <div class="actions">
+    <button class="btn primary">Сохранить</button>
+    <button type="button" class="btn" data-test="/settings/test/llm">Проверить модель</button>
+    <span class="test-result"></span>
+  </div>
+</form>
+
+{% elif tab == 'bot' %}{% set b = cfg.bot %}
+<form method="post" action="/settings/bot" class="card form" id="bot-form">
+  <h2>Бот</h2>
+  <label class="check big"><input type="checkbox" name="enabled" value="1" {{ 'checked' if b.enabled }}> Бот отвечает в чатах Ozon <span class="muted small">(в тестовых чатах работает всегда)</span></label>
+  <div class="row">
+    <label>Название магазина <input name="shop_name" value="{{ b.shop_name }}"></label>
+    <label>Минимум фото <input type="number" name="min_photos" value="{{ b.min_photos }}" min="0"></label>
+    <label>Пауза перед ответом, сек <input type="number" name="debounce_seconds" value="{{ b.debounce_seconds }}" min="0" title="Ждём, пока клиент допишет и дошлёт все фото"></label>
+    <label>Лимит ответов бота в чате <input type="number" name="max_bot_replies" value="{{ b.max_bot_replies }}" min="1"></label>
+  </div>
+  <label>Информация о магазине для бота (что он может сообщать клиенту)
+    <textarea name="shop_info" rows="3">{{ b.shop_info }}</textarea></label>
+  <label>Описание товара по умолчанию (если товар заказа неизвестен)
+    <textarea name="product_info" rows="2">{{ b.product_info }}</textarea></label>
+
+  <h3>Анкета: что узнать у клиента</h3>
+  <p class="muted small">Ключ — латиницей, используется для хранения. Обязательные поля должны быть заполнены, чтобы заказ стал «Данные собраны». Фото и согласование макета собираются всегда.</p>
+  <table class="table fields" id="fields">
+    <thead><tr><th>Ключ</th><th>Название</th><th>Вопрос / что узнать</th><th>Обяз.</th><th></th></tr></thead>
+    <tbody>
+    {% for f in b.fields %}
+    <tr>
+      <td><input name="f_key" value="{{ f.key }}" pattern="[a-z0-9_]+" required></td>
+      <td><input name="f_label" value="{{ f.label }}" required></td>
+      <td><input name="f_question" value="{{ f.question }}"></td>
+      <td><input type="checkbox" name="f_required" value="{{ loop.index0 }}" {{ 'checked' if f.required }}></td>
+      <td><button type="button" class="link" data-del-row>✕</button></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button type="button" class="btn small" id="add-field">+ Добавить поле</button>
+  <label class="check"><input type="checkbox" name="ask_layout_approval" value="1" {{ 'checked' if b.ask_layout_approval }}> Спрашивать, нужно ли согласование макета</label>
+
+  <h3>Передача менеджеру</h3>
+  <label>Ключевые слова (через запятую или с новой строки) — при них чат сразу уходит менеджеру
+    <textarea name="handoff_keywords" rows="2">{{ b.handoff_keywords|join(', ') }}</textarea></label>
+  <p class="muted small">Также бот передаёт чат, если клиент недоволен, просит отмену/возврат, спрашивает то, чего бот не знает, при ошибке модели и при превышении лимита ответов.</p>
+
+  <h3>Тексты</h3>
+  <label>Приветствие (первое сообщение по новому заказу / в тестовом чате)<textarea name="greeting" rows="2">{{ b.greeting }}</textarea></label>
+  <label class="check"><input type="checkbox" name="auto_start_chat" value="1" {{ 'checked' if b.auto_start_chat }}> Писать покупателю первым при новом заказе (rFBS/FBS, через /v1/chat/start)</label>
+  <label>Сообщение при передаче менеджеру<textarea name="handoff_message" rows="2">{{ b.handoff_message }}</textarea></label>
+  <label>Сообщение, когда всё собрано (<code>{summary}</code> — список собранных данных)<textarea name="complete_message" rows="3">{{ b.complete_message }}</textarea></label>
+  <h3>Фото «скрыты на время проверки» Ozon</h3>
+  <p class="small muted">Пока Ozon проверяет фото, оно недоступно: бот считает его присланным, не просит прислать заново и ждёт окончания проверки, прежде чем передать заказ в работу.</p>
+  <div class="row">
+    <label>Сообщить менеджеру, если проверка дольше, ч <input type="number" name="moderation_wait_hours" value="{{ b.moderation_wait_hours }}" min="1"></label>
+    <label>Звать менеджера после отклонённых фото, шт. <input type="number" name="max_blocked_photos" value="{{ b.max_blocked_photos }}" min="1"></label>
+  </div>
+  <label>Сообщение, если Ozon не пропустил фото<textarea name="photo_blocked_message" rows="2">{{ b.photo_blocked_message }}</textarea></label>
+  <label>Дополнительные правила для бота<textarea name="extra_rules" rows="3" placeholder="Например: если просят срочно — передай менеджеру">{{ b.extra_rules }}</textarea></label>
+  <div class="actions"><button class="btn primary">Сохранить</button></div>
+</form>
+
+{% elif tab == 'images' %}{% set im = cfg.images %}
+<form method="post" action="/settings/images" class="card form">
+  <h2>FolioImageWorker — генерация макетов</h2>
+  <p class="muted small">Воркер работает на ПК и сам опрашивает бота по HTTPS (контракт Folio API v1). Бот выдаёт ему задания по собранным заказам, получает превью, отправляет макет клиенту и после согласования поручает воркеру положить печатный файл в производственную папку.</p>
+  {% if image_problems %}<div class="flash warn small">Не настроено: {{ image_problems|join('; ') }}</div>{% endif %}
+  <label class="check big"><input type="checkbox" name="enabled" value="1" {{ 'checked' if im.enabled }}> Выдавать задания воркеру</label>
+  <label>Публичный HTTPS-адрес бота (как его видит ПК с воркером)
+    <input name="public_base_url" value="{{ im.public_base_url }}" placeholder="https://bot.example.ru"></label>
+
+  <h3>Подключение воркера</h3>
+  <p class="small">Введите в настройках FolioImageWorker:</p>
+  <dl class="kv">
+    <dt>Ссылка опроса Folio</dt><dd><code>{{ poll_url or 'сначала задайте публичный адрес' }}</code></dd>
+    <dt>Общий ключ Folio/воркера</dt><dd><code class="secret" title="Нажмите, чтобы показать">{{ im.worker_api_key }}</code></dd>
+  </dl>
+  <label class="check"><input type="checkbox" name="regenerate_key" value="1"> Сгенерировать новый ключ (старый перестанет работать)</label>
+  <p class="small">Последнее обращение воркера:
+    {% if worker_seen.at %}<b>{{ worker_seen.at|dt('%d.%m %H:%M:%S') }}</b> · установка {{ worker_seen.worker_id[:8] }}… · провайдер {{ worker_seen.provider or '—' }}{% if worker_seen.planner == '1' %} · vision поддерживается{% endif %}
+    {% else %}<span class="muted">не было с момента запуска бота</span>{% endif %}</p>
+
+  <h3>Генерация</h3>
+  <div class="row">
+    <label>Модель AI Tunnel
+      <select name="model">{% for k, v in image_models.items() %}<option value="{{ k }}" {{ 'selected' if im.model == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label>Подготовка промпта
+      <select name="prompt_mode">
+        <option value="direct" {{ 'selected' if im.prompt_mode == 'direct' }}>Прямая инструкция</option>
+        <option value="vision" {{ 'selected' if im.prompt_mode == 'vision' }}>Vision (LLM смотрит фото)</option>
+      </select></label>
+    <label>Размер по умолчанию, см <input name="default_size" value="{{ im.default_size }}" placeholder="30x40"></label>
+  </div>
+  <label>Шаблон инструкции для генерации (<code>{product}</code>, <code>{details}</code> — ответы анкеты, <code>{notes}</code> — заметки менеджера)
+    <textarea name="prompt_template" rows="7">{{ im.prompt_template }}</textarea></label>
+  <label>Размеры по артикулам — строки вида <code>PORT-30x40=30x40</code> (ширина×высота видимой части, см). Если артикула нет в списке, размер берётся из названия товара, иначе — по умолчанию.
+    <textarea name="sizes" rows="3">{{ im.sizes|join('\n') }}</textarea></label>
+
+  <h3>Автоматизация</h3>
+  <label class="check"><input type="checkbox" name="auto_generate" value="1" {{ 'checked' if im.auto_generate }}> Ставить в генерацию, как только бот собрал данные</label>
+  <label class="check"><input type="checkbox" name="auto_send_layout" value="1" {{ 'checked' if im.auto_send_layout }}> Отправлять готовый макет клиенту без проверки менеджером</label>
+  <label class="check"><input type="checkbox" name="auto_place_without_approval" value="1" {{ 'checked' if im.auto_place_without_approval }}> Если клиенту согласование не нужно — сразу отправлять файл в печать</label>
+  <label>Текст к макету для клиента<textarea name="layout_message" rows="2">{{ im.layout_message }}</textarea></label>
+  <label>Ответ клиенту после согласования<textarea name="approved_message" rows="2">{{ im.approved_message }}</textarea></label>
+
+  <h3>Печатные файлы</h3>
+  <div class="row">
+    <label>Имя файла (<code>{posting}</code>, <code>{order}</code>, <code>{offer}</code>, <code>{job}</code>, <code>{n}</code> — номер экземпляра)
+      <input name="filename_template" value="{{ im.filename_template }}"></label>
+    <label>Формат
+      <select name="print_ext">{% for e in ['.jpg', '.png', '.tif'] %}<option {{ 'selected' if im.print_ext == e }}>{{ e }}</option>{% endfor %}</select></label>
+  </div>
+  <p class="muted small">Количество файлов = количество товара в отправлении. Файлы кладутся в производственную папку, выбранную в приложении воркера.</p>
+  <div class="actions"><button class="btn primary">Сохранить</button></div>
+</form>
+
+{% elif tab == 'mes' %}{% set m = cfg.mes %}
+<form method="post" action="/settings/mes" class="card form">
+  <h2>CustomCraft MES</h2>
+  <p class="muted small">После согласования макета бот создаёт заказ в MES (<code>POST /api/v1/folio/orders</code>, контракт Folio → MES от 20.10.2026), получает зарезервированные MES имена печатных файлов и передаёт их воркеру. Воркер кладёт файл в производственную папку под этими именами.</p>
+  {% if mes_problems and m.enabled %}<div class="flash warn small">Не настроено: {{ mes_problems|join('; ') }}</div>{% endif %}
+  <label class="check big"><input type="checkbox" name="enabled" value="1" {{ 'checked' if m.enabled }}> Создавать заказы в MES после согласования</label>
+  <p class="muted small">Если выключено — имена файлов строятся по шаблону из вкладки «Воркер изображений». Тестовые заказы в MES не отправляются никогда.</p>
+  <div class="row">
+    <label>Адрес MES <input name="base_url" value="{{ m.base_url }}"></label>
+    <label>Токен <code>folio.send_token</code>
+      <input name="token" type="password" placeholder="{{ '•••••• сохранён (оставьте пустым, чтобы не менять)' if m.token else 'MES → Администрирование → API Ключи' }}" autocomplete="new-password"></label>
+  </div>
+  <div class="row">
+    <label>ID магазина в MES (shop_id) <input type="number" name="shop_id" value="{{ m.shop_id or '' }}" min="1"></label>
+    <label>Маркетплейс <select name="source"><option value="ozon" {{ 'selected' if m.source == 'ozon' }}>Ozon</option><option value="wb" {{ 'selected' if m.source == 'wb' }}>WB</option></select></label>
+    <label>Таймаут, сек <input type="number" name="timeout" value="{{ m.timeout }}" min="5"></label>
+  </div>
+  <label>Префикс ID позиции (<code>item_id = &lt;префикс&gt;-&lt;номер заказа бота&gt;</code>)
+    <input name="item_prefix" value="{{ m.item_prefix }}"></label>
+  <p class="muted small">Не меняйте префикс после запуска: MES отличает позиции по <code>shop_id + item_id</code>, и смена префикса даст 409 при повторной отправке заказа.</p>
+  <div class="actions"><button class="btn primary">Сохранить</button></div>
+</form>
+
+{% elif tab == 'general' %}
+<form method="post" action="/settings/general" class="card form narrow">
+  <h2>Общие</h2>
+  <label>Часовой пояс <input name="timezone" value="{{ cfg.general.timezone }}"></label>
+  <button class="btn primary">Сохранить</button>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>initSettings();</script>{% endblock %}

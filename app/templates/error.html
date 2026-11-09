@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Ошибка {{ code }}{% endblock %}
+{% block content %}
+<div class="card"><h1>Ошибка {{ code }}</h1><p>{{ detail }}</p><a class="btn" href="/">На главную</a></div>
+{% endblock %}
+{% block bare %}
+<div class="login-wrap"><div class="card login"><h1>Ошибка {{ code }}</h1><p>{{ detail }}</p><a class="btn" href="/login">Войти</a></div></div>
+{% endblock %}

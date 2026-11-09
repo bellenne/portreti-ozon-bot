@@ -1,0 +1,440 @@
+"""ИИ-агент: ведёт диалог с клиентом и собирает данные для портрета.
+
+Детерминированная часть (подсчёт фото, проверка полноты, ключевые слова для передачи менеджеру,
+лимиты) выполняется кодом, а модель отвечает только за текст ответа и извлечение данных
+из реплик клиента. Это делает поведение маленькой модели (Qwen 3.5 4B) предсказуемым.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from sqlalchemy.orm import Session
+
+from . import images, services
+from .llm import LLMClient, LLMError, extract_json
+from .models import Chat, Message, Order
+
+log = logging.getLogger(__name__)
+
+YES = {"да", "yes", "true", "нужно", "нужен", "надо", "1"}
+NO = {"нет", "no", "false", "не нужно", "не надо", "не нужен", "0"}
+
+
+@dataclass
+class Decision:
+    reply: str = ""
+    extracted: dict = field(default_factory=dict)
+    photos_done: bool | None = None
+    layout_approval: bool | None = None
+    handoff: bool = False
+    handoff_reason: str = ""
+    layout_accepted: bool | None = None
+    layout_changes: str = ""
+
+
+def _as_bool(v) -> bool | None:
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return None
+    s = str(v).strip().lower()
+    if s in YES:
+        return True
+    if s in NO:
+        return False
+    return None
+
+
+def parse_decision(data: dict, field_keys: set[str]) -> Decision:
+    extracted = {}
+    raw = data.get("extracted") or {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k in field_keys and v not in (None, "", [], {}):
+                extracted[k] = v if isinstance(v, str) else (", ".join(map(str, v)) if isinstance(v, list) else str(v))
+    return Decision(
+        reply=str(data.get("reply") or "").strip(),
+        extracted=extracted,
+        photos_done=_as_bool(data.get("photos_done")),
+        layout_approval=_as_bool(data.get("layout_approval")),
+        handoff=bool(_as_bool(data.get("handoff"))),
+        handoff_reason=str(data.get("handoff_reason") or "").strip(),
+        layout_accepted=_as_bool(data.get("layout_accepted")),
+        layout_changes=str(data.get("layout_changes") or "").strip(),
+    )
+
+
+# ---------- промпт ----------
+
+def build_system_prompt(cfg: dict, order: Order) -> str:
+    bot = cfg["bot"]
+    details = order.details or {}
+    n_photos = services.photos_count(order)
+    min_photos = int(bot.get("min_photos", 1) or 0)
+    completed = order.status not in ("new", "collecting")
+    awaiting_layout = order.status == "layout_sent"
+
+    lines = [
+        f"Ты — вежливый помощник магазина «{bot.get('shop_name') or 'Мастерская портретов'}» в чате Ozon "
+        "с покупателем. Магазин рисует портреты по фотографиям.",
+    ]
+    if bot.get("shop_info"):
+        lines.append(f"Информация о магазине: {bot['shop_info']}")
+    product = order.product_name or bot.get("product_info") or ""
+    if product:
+        lines.append(f"Товар в заказе: {product}")
+    lines.append("")
+
+    if awaiting_layout:
+        lines += [
+            "КЛИЕНТУ ОТПРАВЛЕН МАКЕТ ПОРТРЕТА на согласование. Определи по ответу клиента:",
+            "- клиент согласовал макет (нравится, всё хорошо, согласовано, можно печатать) → layout_accepted=true, "
+            "в reply коротко поблагодари;",
+            "- клиент просит что-то изменить → layout_accepted=false, в layout_changes перечисли все правки "
+            "своими словами, в reply скажи, что передаёшь правки художнику;",
+            "- клиент задаёт вопрос или ответ непонятен → layout_accepted=null; если не можешь ответить — handoff=true.",
+            "",
+        ]
+    elif completed:
+        lines += [
+            "ДАННЫЕ ЗАКАЗА УЖЕ СОБРАНЫ и переданы в работу. Если клиент благодарит или прощается — ответь коротко.",
+            "Если клиент хочет что-то изменить, уточнить, прислал новые фото или задаёт любой вопрос — "
+            "поставь handoff=true.",
+            "",
+        ]
+    else:
+        lines.append("ТВОЯ ЗАДАЧА — собрать у клиента данные для заказа. Текущее состояние:")
+        photo_state = f"получено {n_photos} шт. (нужно минимум {min_photos})"
+        if order.photos_done:
+            photo_state += ", клиент подтвердил, что все фото отправлены"
+        lines.append(f"1. Фотографии: {photo_state}.")
+        on_check = len(order.photos_on_moderation)
+        if on_check:
+            lines.append(f"   Из них {on_check} шт. Ozon скрыл на время автоматической проверки (у клиента они "
+                         "выглядят как «Скрыли изображение на время проверки»). Это нормально: фото до нас дойдут "
+                         "после проверки. НЕ проси прислать их повторно — продолжай собирать остальные данные.")
+        blocked = len(order.photos_blocked)
+        if blocked:
+            lines.append(f"   {blocked} фото Ozon не пропустил после проверки — они до нас не дошли и не считаются.")
+        lines.append("2. Вопросы анкеты (key — описание — текущее значение):")
+        for f in bot.get("fields", []):
+            val = details.get(f["key"])
+            mark = "обязательно" if f.get("required") else "необязательно, спроси один раз, «нет» — тоже ответ"
+            lines.append(f"   - {f['key']} — {f['question']} ({mark}) — "
+                         f"{val if services.field_filled(val) else 'НЕ ЗАПОЛНЕНО'}")
+        if bot.get("ask_layout_approval", True):
+            la = order.layout_approval
+            la_text = "НЕ ИЗВЕСТНО" if la is None else ("да" if la else "нет")
+            lines.append(f"3. Нужно ли перед изготовлением согласовать с клиентом макет (эскиз): {la_text}.")
+        missing = services.missing_items(order, cfg)
+        if missing:
+            lines.append("Ещё не собрано: " + "; ".join(missing) + ".")
+        lines.append("")
+
+    lines += [
+        "ПРАВИЛА:",
+        "- Пиши по-русски, коротко и дружелюбно (1–3 предложения). Задавай не больше 1–2 вопросов за раз.",
+        "- Не переспрашивай то, что уже заполнено. Сначала попроси фото, потом задавай вопросы анкеты, "
+        "в конце спроси про согласование макета.",
+        "- Фото клиент присылает прямо в этот чат. Когда фото пришли, уточни, все ли это фото. "
+        "photos_done=true ставь только когда клиент подтвердил, что больше фото не будет.",
+        "- Если клиент спрашивает, почему его фото «скрыты на время проверки», объясни: это автоматическая "
+        "проверка Ozon, фото станут доступны после неё, присылать заново не нужно.",
+        "- Не придумывай цены, сроки, скидки, условия доставки, возврата и оплаты — их знает только менеджер.",
+        "- handoff=true, если: клиент просит менеджера/человека; недоволен или жалуется; хочет отменить, "
+        "вернуть или изменить заказ; спрашивает то, чего нет в информации выше; ты не понимаешь, что он хочет.",
+        "- Никогда не говори, что ты нейросеть или бот, если клиент не спрашивает прямо.",
+    ]
+    if bot.get("extra_rules"):
+        lines.append(f"- {bot['extra_rules']}")
+    keys = ", ".join(f["key"] for f in bot.get("fields", []))
+    lines += [
+        "",
+        "Ответь ТОЛЬКО JSON-объектом без пояснений, строго такого вида:",
+        '{"reply": "текст ответа клиенту", "extracted": {"key": "значение"}, "photos_done": null, '
+        '"layout_approval": null, "handoff": false, "handoff_reason": ""}',
+        f"В extracted — только новые сведения из сообщений клиента, допустимые ключи: {keys}.",
+        "photos_done и layout_approval: true, false или null (если клиент об этом не сказал).",
+    ]
+    if awaiting_layout:
+        lines.append('Дополнительно добавь в JSON поля "layout_accepted": true|false|null и "layout_changes": "".')
+    return "\n".join(lines)
+
+
+def build_transcript(messages: list[Message], limit: int) -> str:
+    lines = []
+    for m in messages[-limit:]:
+        if m.author == "system" or m.send_status == "dry_run":
+            continue  # тестовые ответы бота клиент не видел
+        who = "Клиент" if m.author == "customer" else "Магазин"
+        text = (m.text or "").strip()
+        photos = sum(1 for a in m.attachments if a.is_image or a.on_moderation or a.blocked)
+        others = len(m.attachments) - photos
+        parts = []
+        if photos:
+            note = ""
+            if any(a.on_moderation for a in m.attachments):
+                note = ", Ozon скрыл их на время проверки"
+            elif any(a.blocked for a in m.attachments):
+                note = ", Ozon не пропустил их после проверки"
+            parts.append(f"[прислал фото: {photos} шт.{note}]" if m.author == "customer"
+                         else f"[отправлено фото: {photos}]")
+        if others:
+            parts.append(f"[файл: {others} шт.]")
+        if text:
+            parts.append(text[:1000])
+        if parts:
+            lines.append(f"{who}: {' '.join(parts)}")
+    return "\n".join(lines)
+
+
+def ask_llm(cfg: dict, order: Order, chat: Chat) -> Decision:
+    client = LLMClient(cfg["llm"])
+    system = build_system_prompt(cfg, order)
+    transcript = build_transcript(chat.messages, int(cfg["llm"].get("history_messages", 24)))
+    user = f"Переписка (последние сообщения):\n{transcript}\n\nСформируй JSON-ответ на последние сообщения клиента."
+    keys = {f["key"] for f in cfg["bot"].get("fields", [])}
+    last_err: Exception | None = None
+    for attempt in range(2):
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        if attempt:
+            msgs.append({"role": "user", "content": "Ответ должен быть ТОЛЬКО валидным JSON-объектом."})
+        try:
+            raw = client.chat(msgs)
+            decision = parse_decision(extract_json(raw), keys)
+            if decision.reply or decision.handoff:
+                return decision
+            last_err = ValueError(f"Пустой ответ модели: {raw[:200]}")
+        except (LLMError, ValueError) as e:
+            last_err = e
+            log.warning("LLM attempt %s failed: %s", attempt + 1, e)
+            if isinstance(e, LLMError):
+                break
+    raise LLMError(str(last_err))
+
+
+# ---------- основной цикл обработки чата ----------
+
+def handoff(db: Session, cfg: dict, chat: Chat, reason: str, notify_client: bool = True) -> None:
+    chat.mode = "manager"
+    chat.needs_attention = True
+    chat.handoff_reason = reason
+    services.add_note(db, chat, f"Передано менеджеру: {reason}")
+    db.commit()
+    if notify_client and cfg["bot"].get("handoff_message"):
+        services.send_text(db, cfg, chat, cfg["bot"]["handoff_message"], "bot")
+
+
+def _keyword_hit(texts: list[str], keywords: list[str]) -> str | None:
+    joined = " ".join(texts).lower()
+    for kw in keywords:
+        kw = kw.strip().lower()
+        if kw and kw in joined:
+            return kw
+    return None
+
+
+def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
+    new_msgs = [m for m in chat.messages if m.id > chat.processed_upto_id and m.author == "customer"]
+    if not new_msgs:
+        return
+    upto = max(m.id for m in chat.messages)
+
+    order = services.ensure_order(db, chat, cfg)
+    # фото из новых сообщений клиента → в заказ
+    for m in new_msgs:
+        for att in m.attachments:
+            if att.order_id != order.id:
+                att.order = order
+            if att.is_image or att.on_moderation or att.blocked:
+                att.is_client_photo = True
+    db.commit()
+    db.refresh(order)  # актуальный список фото
+
+    if chat.mode != "bot":
+        chat.processed_upto_id = upto
+        chat.needs_attention = True
+        db.commit()
+        return
+
+    bot = cfg["bot"]
+    kw = _keyword_hit([m.text for m in new_msgs], bot.get("handoff_keywords", []))
+    if kw:
+        chat.processed_upto_id = upto
+        handoff(db, cfg, chat, f"клиент написал «{kw}»")
+        return
+    if chat.bot_replies >= int(bot.get("max_bot_replies", 40)):
+        chat.processed_upto_id = upto
+        handoff(db, cfg, chat, "превышен лимит ответов бота")
+        return
+
+    was_complete = order.status not in ("new", "collecting")
+    awaiting_layout = order.status == "layout_sent"
+    db.commit()  # не держим транзакцию во время запроса к модели
+    try:
+        decision = ask_llm(cfg, order, chat)
+    except LLMError as e:
+        chat.bot_errors += 1
+        chat.processed_upto_id = upto
+        handoff(db, cfg, chat, f"ошибка ИИ: {e}"[:500])
+        return
+
+    # применяем извлечённые данные
+    if decision.extracted:
+        details = dict(order.details or {})
+        details.update(decision.extracted)
+        order.details = details
+    if decision.photos_done is not None and services.photos_count(order) > 0:
+        order.photos_done = decision.photos_done
+    if awaiting_layout:
+        decision.layout_approval = None  # на этом этапе вопрос о согласовании уже решён
+    if decision.layout_approval is not None:
+        order.layout_approval = decision.layout_approval
+    chat.processed_upto_id = upto
+    if decision.extracted or decision.photos_done is not None or decision.layout_approval is not None:
+        changes = [f"{k}={v}" for k, v in decision.extracted.items()]
+        if decision.photos_done is not None:
+            changes.append(f"фото_все={decision.photos_done}")
+        if decision.layout_approval is not None:
+            changes.append(f"согласование={decision.layout_approval}")
+        services.add_note(db, chat, "Бот записал: " + "; ".join(changes))
+    db.commit()
+
+    if awaiting_layout and not decision.handoff and decision.layout_accepted is not None:
+        _layout_answer(db, cfg, chat, order, decision, new_msgs)
+        return
+
+    if decision.handoff:
+        if decision.reply and not bot.get("handoff_message"):
+            services.send_text(db, cfg, chat, decision.reply, "bot")
+        handoff(db, cfg, chat, decision.handoff_reason or "решение ИИ")
+        return
+
+    if not was_complete and not services.missing_items(order, cfg):
+        if not order.photos_waiting:
+            _complete(db, cfg, chat, order)
+            return
+        # Всё собрано, но фото ещё на проверке Ozon или скачиваются — завершим, когда они придут
+        if not chat.handoff_reason.startswith("ждём фото"):
+            services.add_note(db, chat, f"🕓 Данные собраны, ждём {len(order.photos_waiting)} фото "
+                                        "(проверка Ozon / скачивание)")
+            chat.handoff_reason = "ждём фото после проверки Ozon"
+
+    if order.status == "new":
+        order.status = "collecting"
+    if decision.reply:
+        services.send_text(db, cfg, chat, decision.reply, "bot")
+        chat.bot_replies += 1
+    db.commit()
+
+
+def _complete(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
+    services.mark_completed(order)
+    chat.needs_attention = True
+    chat.handoff_reason = "данные собраны — можно брать в работу"
+    services.add_note(db, chat, "✅ Все данные собраны, заказ готов к работе")
+    db.commit()
+    text = cfg["bot"].get("complete_message") or "Спасибо! Все данные получены.\n{summary}"
+    services.send_text(db, cfg, chat, text.replace("{summary}", services.order_summary(order, cfg)), "bot")
+    chat.bot_replies += 1
+    db.commit()
+    _auto_generate(db, cfg, chat, order)
+
+
+def _bot_active(cfg: dict, chat: Chat) -> bool:
+    return chat.mode == "bot" and (chat.is_test or bool(cfg["bot"].get("enabled")))
+
+
+def _has_unprocessed(chat: Chat) -> bool:
+    return any(m.author == "customer" and m.id > chat.processed_upto_id for m in chat.messages)
+
+
+def photos_settled(db: Session, cfg: dict, chat: Chat | None) -> None:
+    """Фото клиента скачались (в т.ч. после проверки Ozon): если остального хватает — завершаем сбор."""
+    if not chat or not chat.order or not _bot_active(cfg, chat) or _has_unprocessed(chat):
+        return  # новые сообщения клиента обработает process_chat
+    order = chat.order
+    db.refresh(order)
+    if order.status not in ("new", "collecting") or order.photos_waiting:
+        return
+    if not services.missing_items(order, cfg):
+        _complete(db, cfg, chat, order)
+    elif chat.handoff_reason.startswith("ждём фото"):
+        chat.handoff_reason = ""
+        db.commit()
+
+
+def photos_blocked(db: Session, cfg: dict, chat: Chat | None, count: int) -> None:
+    """Ozon не пропустил фото клиента после проверки: просим прислать заново или зовём менеджера."""
+    if not chat:
+        return
+    order = chat.order
+    services.add_note(db, chat, f"🚫 Ozon не пропустил {count} фото клиента после проверки")
+    if not order or order.status not in ("new", "collecting") or not _bot_active(cfg, chat):
+        chat.needs_attention = True
+        chat.handoff_reason = chat.handoff_reason or "Ozon не пропустил фото клиента"
+        db.commit()
+        return
+    db.refresh(order)
+    limit = int(cfg["bot"].get("max_blocked_photos", 3) or 3)
+    if len(order.photos_blocked) >= limit:
+        db.commit()
+        handoff(db, cfg, chat, f"Ozon не пропустил {len(order.photos_blocked)} фото клиента")
+        return
+    order.photos_done = False
+    db.commit()
+    text = cfg["bot"].get("photo_blocked_message")
+    if text:
+        services.send_text(db, cfg, chat, text, "bot")
+        chat.bot_replies += 1
+        db.commit()
+
+
+def _auto_generate(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
+    im = cfg.get("images", {})
+    if not (im.get("enabled") and im.get("auto_generate")):
+        return
+    if services.dry_run(cfg) and not chat.is_test:
+        services.add_note(db, chat, "🧪 Тестовый режим: в боевом режиме макет ушёл бы в генерацию")
+        db.commit()
+        return
+    try:
+        images.create_job(db, order, cfg)
+        chat.needs_attention = False
+        chat.handoff_reason = ""
+        db.commit()
+    except images.ImageJobError as e:
+        services.add_note(db, chat, f"⚠ Макет не поставлен в генерацию: {e}")
+        chat.needs_attention = True
+        db.commit()
+
+
+def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: Decision,
+                   new_msgs: list[Message]) -> None:
+    job = order.last_image_job
+    if decision.layout_accepted:
+        text = cfg["images"].get("approved_message") or decision.reply
+        if text:
+            services.send_text(db, cfg, chat, text, "bot")
+            chat.bot_replies += 1
+        try:
+            if not job:
+                raise images.ImageJobError("нет задания с макетом")
+            images.approve_and_place(db, cfg, job, None, "клиент согласовал в чате")
+        except images.ImageJobError as e:
+            order.status = "approved"
+            services.add_note(db, chat, f"⚠ Клиент согласовал макет, но файл не отправлен в печать: {e}")
+            chat.needs_attention = True
+            chat.handoff_reason = "макет согласован — отправьте файл в печать"
+        db.commit()
+        return
+    changes = decision.layout_changes or " ".join(m.text for m in new_msgs if m.text).strip()
+    stamp = f"Правки клиента к макету{' #' + str(job.id) if job else ''}: {changes}"
+    order.manager_notes = (order.manager_notes + "\n" + stamp).strip()
+    order.status = "ready"
+    db.commit()
+    if decision.reply:
+        services.send_text(db, cfg, chat, decision.reply, "bot")
+        chat.bot_replies += 1
+    handoff(db, cfg, chat, f"клиент просит правки макета: {changes}"[:500], notify_client=not decision.reply)

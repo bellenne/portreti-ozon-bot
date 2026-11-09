@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Профиль{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Профиль: {{ user.display_name }}</h1></div>
+<form method="post" class="card form narrow">
+  <h2>Смена пароля</h2>
+  <label>Текущий пароль <input type="password" name="old_password" required autocomplete="current-password"></label>
+  <label>Новый пароль <input type="password" name="new_password" required minlength="6" autocomplete="new-password"></label>
+  <button class="btn primary">Сменить</button>
+</form>
+{% endblock %}

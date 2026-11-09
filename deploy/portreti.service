@@ -1,0 +1,16 @@
+[Unit]
+Description=Portreti Ozon bot
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+User=portreti
+Group=portreti
+WorkingDirectory=/opt/portreti
+EnvironmentFile=/opt/portreti/.env
+ExecStart=/opt/portreti/.venv/bin/python run.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

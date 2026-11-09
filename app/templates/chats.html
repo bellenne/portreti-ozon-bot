@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Чаты{% endblock %}
+{% block main_class %}chats-main{% endblock %}
+{% block content %}
+<div class="chats">
+  <section class="chat-list-col">
+    <div class="list-head">
+      <form method="get" action="/chats" class="search">
+        <input type="hidden" name="f" value="{{ f }}">
+        <input name="q" value="{{ q }}" placeholder="Поиск: номер, текст, товар">
+      </form>
+      <div class="tabs small">
+        {% for key, label in filters.items() %}<a href="/chats?f={{ key }}" class="{{ 'active' if f == key }}">{{ label }}</a>{% endfor %}
+      </div>
+      <div class="list-actions">
+        <form method="post" action="/chats/test/new"><button class="btn small">🧪 Новый тестовый чат</button></form>
+        <form method="post" action="/chats/sync/now"><button class="btn small">⟳ Ozon</button></form>
+      </div>
+    </div>
+    <div id="chat-list" class="chat-list" data-f="{{ f }}" data-q="{{ q }}" data-active="{{ chat.id if chat else 0 }}">
+      {% with active_id = chat.id if chat else 0 %}{% include "_chat_list.html" %}{% endwith %}
+    </div>
+  </section>
+
+  {% if chat %}
+  <section class="chat-view">
+    <header class="chat-head">
+      <div>
+        <h2>{% if chat.is_test %}🧪 Тестовый чат {{ chat.id }}{% else %}Чат Ozon {{ chat.ozon_chat_id[:13] }}…{% endif %}</h2>
+        <div class="muted small">
+          Режим: <span class="badge mode-{{ chat.mode }}" id="mode-badge">{{ chat.mode_label }}</span>
+          {% if chat.handoff_reason %} · {{ chat.handoff_reason }}{% endif %}
+          {% if chat.chat_type %} · {{ chat.chat_type }}{% endif %}
+        </div>
+      </div>
+      <div class="head-actions">
+        {% if chat.mode != 'bot' %}
+        <form method="post" action="/chats/{{ chat.id }}/mode"><input type="hidden" name="mode" value="bot"><button class="btn small">🤖 Вернуть боту</button></form>
+        {% endif %}
+        {% if chat.mode != 'manager' %}
+        <form method="post" action="/chats/{{ chat.id }}/mode"><input type="hidden" name="mode" value="manager"><button class="btn small">🙋 Забрать у бота</button></form>
+        {% endif %}
+        {% if chat.needs_attention %}
+        <form method="post" action="/chats/{{ chat.id }}/resolve"><button class="btn small primary">✓ Обработано</button></form>
+        {% endif %}
+        {% if chat.is_test %}
+        <form method="post" action="/chats/{{ chat.id }}/delete" onsubmit="return confirm('Удалить тестовый чат?')"><button class="btn small danger">Удалить</button></form>
+        {% endif %}
+      </div>
+    </header>
+
+    <div id="messages" class="messages" data-chat="{{ chat.id }}">
+      {% with messages = chat.messages %}{% include "_messages.html" %}{% endwith %}
+    </div>
+
+    <form id="send-form" class="composer" data-url="/chats/{{ chat.id }}/send">
+      <textarea name="text" rows="2" placeholder="Ответ менеджера клиенту… (Ctrl+Enter — отправить)"></textarea>
+      <label class="btn small file-btn" title="Прикрепить файл (например, макет)">📎<input type="file" name="file" hidden></label>
+      <button class="btn primary">Отправить</button>
+      <div class="hint muted small">Ответ менеджера переводит чат в режим «Менеджер» — бот перестаёт отвечать.</div>
+    </form>
+    {% if chat.is_test %}
+    <form id="client-form" class="composer client" data-url="/chats/{{ chat.id }}/client">
+      <textarea name="text" rows="2" placeholder="🧪 Написать от лица клиента…"></textarea>
+      <label class="btn small file-btn" title="Фото от клиента">🖼<input type="file" name="files" accept="image/*" multiple hidden></label>
+      <button class="btn">Как клиент</button>
+      <div class="hint muted small">Бот ответит через {{ cfg.bot.debounce_seconds }} с после последнего сообщения клиента.</div>
+    </form>
+    {% endif %}
+  </section>
+
+  <aside class="chat-side">
+    {% set o = chat.order %}
+    {% if o %}
+    <div class="card">
+      <h3><a href="/orders/{{ o.id }}">Заказ {{ o.title }}</a></h3>
+      <p><span class="badge st-{{ o.status }}" id="order-status">{{ o.status_label }}</span>
+        {% if o.ozon_status %}<span class="muted small">Ozon: {{ o.ozon_status }}</span>{% endif %}</p>
+      {% if o.product_name %}<p class="small">{{ o.product_name }}</p>{% endif %}
+      <dl class="kv">
+        <dt>Фото клиента</dt><dd>{{ o.client_photos|length }} {% if o.photos_done %}✓ все{% endif %}</dd>
+        {% for fdef in cfg.bot.fields %}
+        <dt>{{ fdef.label }}{% if fdef.required %}*{% endif %}</dt><dd>{{ o.details.get(fdef.key) or '—' }}</dd>
+        {% endfor %}
+        <dt>Согласование макета</dt><dd>{{ '—' if o.layout_approval is none else ('нужно' if o.layout_approval else 'не нужно') }}</dd>
+      </dl>
+      {% if missing %}<p class="small warn-text">Не хватает: {{ missing|join(', ') }}</p>{% else %}<p class="small ok-text">Всё собрано</p>{% endif %}
+      {% if o.client_photos %}
+      <div class="thumbs">{% for a in o.client_photos[:12] %}<a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>{% endfor %}</div>
+      {% endif %}
+      {% set job = o.last_image_job %}
+      {% if job %}
+      <p class="small">Макет #{{ job.id }}: <b>{{ job.status_label }}</b></p>
+      {% if job.preview_path %}<a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="side-preview" src="/image-jobs/{{ job.id }}/preview"></a>{% endif %}
+      {% endif %}
+      <a class="btn small" href="/orders/{{ o.id }}{{ '#layout' if job }}">Открыть заказ</a>
+    </div>
+    {% else %}
+    <div class="card"><p class="muted">Чат не связан с заказом.</p>
+      <form method="post" action="/chats/{{ chat.id }}/create-order"><button class="btn small">Создать карточку заказа</button></form>
+    </div>
+    {% endif %}
+    {% if not chat.is_test and (not o or not o.posting_number) %}
+    <div class="card">
+      <h3>Привязать к отправлению</h3>
+      <form method="post" action="/chats/{{ chat.id }}/link" class="inline">
+        <input name="posting_number" placeholder="12345678-0001-1" required>
+        <button class="btn small">OK</button>
+      </form>
+    </div>
+    {% endif %}
+    <div class="card">
+      <h3>Ответственный</h3>
+      <form method="post" action="/chats/{{ chat.id }}/assign" class="inline">
+        <select name="user_id">
+          <option value="0">— не назначен —</option>
+          {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if chat.assigned_user_id == u.id }}>{{ u.display_name }}</option>{% endfor %}
+        </select>
+        <button class="btn small">OK</button>
+      </form>
+      <p class="muted small">Ответов бота: {{ chat.bot_replies }} · создан {{ chat.created_at|dt }}</p>
+    </div>
+  </aside>
+  {% else %}
+  <section class="chat-view empty"><p class="muted">Выберите чат слева или создайте тестовый, чтобы проверить бота.</p></section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script>initChats();</script>{% endblock %}

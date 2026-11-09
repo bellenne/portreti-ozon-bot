@@ -1,0 +1,296 @@
+"""Общая бизнес-логика: сообщения, вложения, заказы."""
+from __future__ import annotations
+
+import logging
+import mimetypes
+import re
+from datetime import timedelta
+from pathlib import Path
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from .config import MEDIA_DIR
+from .models import Attachment, Chat, Message, Order, User, utcnow
+from .ozon import OzonClient, OzonError
+
+log = logging.getLogger(__name__)
+
+
+def ozon_client(cfg: dict) -> OzonClient:
+    o = cfg["ozon"]
+    return OzonClient(o.get("client_id", ""), o.get("api_key", ""), o.get("base_url") or "https://api-seller.ozon.ru",
+                      read_only=dry_run(cfg))
+
+
+def dry_run(cfg: dict) -> bool:
+    return bool(cfg["ozon"].get("dry_run"))
+
+
+def ozon_configured(cfg: dict) -> bool:
+    return bool(cfg["ozon"].get("client_id") and cfg["ozon"].get("api_key"))
+
+
+# ---------- сообщения ----------
+
+def touch_chat(chat: Chat, msg: Message) -> None:
+    chat.last_message_at = msg.created_at
+    preview = msg.text or ("📎 вложение" if msg.attachments else "")
+    if msg.author not in ("system",):
+        chat.last_message_preview = preview.replace("\n", " ")[:250]
+    if msg.author == "customer":
+        chat.last_customer_message_at = msg.created_at
+
+
+def add_note(db: Session, chat: Chat, text: str) -> Message:
+    """Служебная заметка в чате (клиенту не отправляется)."""
+    msg = Message(chat_id=chat.id, author="system", text=text, send_status="local")
+    db.add(msg)
+    db.flush()
+    return msg
+
+
+def send_text(db: Session, cfg: dict, chat: Chat, text: str, author: str, user: User | None = None) -> Message:
+    msg = Message(chat_id=chat.id, author=author, user_id=user.id if user else None, text=text)
+    db.add(msg)
+    if chat.source == "ozon" and dry_run(cfg):
+        msg.send_status = "dry_run"
+    elif chat.source == "ozon":
+        try:
+            ozon_client(cfg).send_message(chat.ozon_chat_id, text)
+        except OzonError as e:
+            msg.send_status, msg.error = "error", str(e)
+            log.warning("Не удалось отправить сообщение в чат %s: %s", chat.ozon_chat_id, e)
+    else:
+        msg.send_status = "local"
+    db.flush()
+    touch_chat(chat, msg)
+    db.commit()
+    return msg
+
+
+def send_file(db: Session, cfg: dict, chat: Chat, filename: str, content: bytes, mime: str,
+              author: str, user: User | None = None, text: str = "") -> Message:
+    msg = Message(chat_id=chat.id, author=author, user_id=user.id if user else None, text=text)
+    db.add(msg)
+    db.flush()
+    att = Attachment(message_id=msg.id, order_id=chat.order_id, filename=filename, mime=mime)
+    db.add(att)
+    db.flush()
+    store_attachment_bytes(att, chat, content, mime)
+    if chat.source == "ozon" and dry_run(cfg):
+        msg.send_status = "dry_run"
+    elif chat.source == "ozon":
+        try:
+            client = ozon_client(cfg)
+            client.send_file(chat.ozon_chat_id, filename, content)
+            if text:
+                client.send_message(chat.ozon_chat_id, text)
+        except OzonError as e:
+            msg.send_status, msg.error = "error", str(e)
+    else:
+        msg.send_status = "local"
+    db.refresh(msg)
+    touch_chat(chat, msg)
+    db.commit()
+    return msg
+
+
+# ---------- вложения ----------
+
+def _safe_name(name: str) -> str:
+    name = re.sub(r"[^\w.\-]+", "_", name, flags=re.U).strip("._")
+    return name[:80] or "file"
+
+
+def store_attachment_bytes(att: Attachment, chat: Chat, content: bytes, mime: str) -> None:
+    folder = MEDIA_DIR / f"chat_{chat.id}"
+    folder.mkdir(parents=True, exist_ok=True)
+    ext = Path(att.filename).suffix if att.filename else ""
+    if not ext:
+        ext = mimetypes.guess_extension(mime or "") or ".bin"
+        if ext == ".jpe":
+            ext = ".jpg"
+    if not att.filename:
+        att.filename = f"photo_{att.id}{ext}"
+    path = folder / f"{att.id}_{_safe_name(Path(att.filename).stem)}{ext}"
+    path.write_bytes(content)
+    att.local_path = str(path.relative_to(MEDIA_DIR).as_posix())
+    att.mime = mime or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    att.size = len(content)
+    att.download_error = ""
+
+
+def attachment_path(att: Attachment) -> Path | None:
+    if not att.local_path:
+        return None
+    p = (MEDIA_DIR / att.local_path).resolve()
+    if MEDIA_DIR.resolve() not in p.parents or not p.exists():
+        return None
+    return p
+
+
+IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG", b"GIF8", b"BM", b"II*\x00", b"MM\x00*")
+
+
+def looks_like_image(content: bytes, mime: str) -> bool:
+    head = content[:16]
+    if head.startswith(IMAGE_MAGIC) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP") or head[4:12] in (
+            b"ftypheic", b"ftypheix", b"ftypmif1", b"ftypavif"):
+        return True
+    return (mime or "").startswith("image/") and not head.lstrip().startswith((b"<", b"{"))
+
+
+def _retry_delay(attempts: int) -> timedelta:
+    return timedelta(seconds=min(30 * 2 ** max(attempts - 1, 0), 3600))
+
+
+def fetch_attachment(db: Session, cfg: dict, att: Attachment) -> bool:
+    """Скачивает вложение из Ozon. Ошибка → повтор позже с нарастающей паузой."""
+    try:
+        content, mime = ozon_client(cfg).download(att.url)
+        if att.is_image and not looks_like_image(content, mime):
+            raise OzonError(f"вместо изображения пришло {mime or 'неизвестное содержимое'} ({len(content)} байт)")
+        store_attachment_bytes(att, att.message.chat, content, mime)
+        att.retry_at = None
+        return True
+    except Exception as e:  # noqa: BLE001
+        att.download_attempts += 1
+        att.download_error = str(e)[:500]
+        att.retry_at = utcnow() + _retry_delay(att.download_attempts)
+        if att.download_failed:
+            chat = att.message.chat
+            add_note(db, chat, f"⚠ Не удалось скачать файл из Ozon после {att.download_attempts} попыток: "
+                               f"{att.download_error}. Попросите клиента прислать его ещё раз.")
+            chat.needs_attention = True
+        return False
+
+
+def download_pending_attachments(db: Session, cfg: dict, limit: int = 20) -> set[int]:
+    """Скачивает новые вложения. Возвращает id чатов, где фото клиента стали доступны или окончательно не скачались."""
+    if not ozon_configured(cfg):
+        return set()
+    now = utcnow()
+    pending = (db.query(Attachment)
+               .filter(Attachment.local_path == "", Attachment.url != "",
+                       Attachment.moderation.notin_(["pending", "blocked"]),
+                       Attachment.download_attempts < Attachment.MAX_DOWNLOAD_ATTEMPTS,
+                       or_(Attachment.retry_at.is_(None), Attachment.retry_at <= now))
+               .order_by(Attachment.id).limit(limit).all())
+    changed: set[int] = set()
+    for att in pending:
+        ok = fetch_attachment(db, cfg, att)
+        if att.is_client_photo and (ok or att.download_failed):
+            changed.add(att.message.chat_id)
+        db.commit()
+    return changed
+
+
+# ---------- заказы ----------
+
+def ensure_order(db: Session, chat: Chat, cfg: dict) -> Order:
+    if chat.order:
+        return chat.order
+    order = Order(is_test=chat.is_test, status="new",
+                  product_name=cfg["bot"].get("product_info", "")[:200] if chat.is_test else "")
+    db.add(order)
+    db.flush()
+
+    chat.order = order
+    # Привязываем уже полученные фото клиента
+    for msg in chat.messages:
+        for att in msg.attachments:
+            if att.order_id is None:
+                att.order = order
+                att.is_client_photo = msg.author == "customer" and att.is_image
+    db.commit()
+    return order
+
+
+def merge_orders(db: Session, src: Order, dst: Order) -> None:
+    """Переносит собранные в чате данные из временного заказа src в заказ Ozon dst."""
+    details = dict(dst.details or {})
+    for k, v in (src.details or {}).items():
+        if v and not details.get(k):
+            details[k] = v
+    dst.details = details
+    dst.photos_done = dst.photos_done or src.photos_done
+    if dst.layout_approval is None:
+        dst.layout_approval = src.layout_approval
+    order_rank = list(ORDER_FLOW)
+    if order_rank.index(src.status) > order_rank.index(dst.status):
+        dst.status = src.status
+    if src.manager_notes:
+        dst.manager_notes = (dst.manager_notes + "\n" + src.manager_notes).strip()
+    for att in list(src.attachments):
+        att.order = dst
+    for chat in list(src.chats):
+        chat.order = dst
+    db.flush()
+    db.delete(src)
+
+
+ORDER_FLOW = ["new", "collecting", "ready", "generating", "layout_ready", "layout_sent", "approved", "placed", "done",
+              "cancelled"]
+
+
+def link_chat_to_posting(db: Session, chat: Chat, number: str) -> Order | None:
+    """Привязывает чат к заказу Ozon по номеру отправления или заказа."""
+    number = (number or "").strip()
+    if not number:
+        return None
+    target = (db.query(Order).filter(Order.posting_number == number).first()
+              or db.query(Order).filter(Order.order_number == number).first()
+              or db.query(Order).filter(Order.posting_number.like(f"{number}-%")).first())
+    if not target or chat.order_id == target.id:
+        return target
+    current = chat.order
+    if current and current.posting_number is None:
+        merge_orders(db, current, target)
+    chat.order = target
+    for msg in chat.messages:
+        for att in msg.attachments:
+            att.order = target
+    db.commit()
+    return target
+
+
+def photos_count(order: Order) -> int:
+    """Фото, присланные клиентом (включая скрытые Ozon на время проверки, без отклонённых)."""
+    return len(order.photos_received)
+
+
+def field_filled(value) -> bool:
+    return bool(str(value or "").strip())
+
+
+def missing_items(order: Order, cfg: dict) -> list[str]:
+    bot = cfg["bot"]
+    missing = []
+    min_photos = int(bot.get("min_photos", 1) or 0)
+    if photos_count(order) < min_photos:
+        missing.append(f"фото (получено {photos_count(order)} из минимум {min_photos})")
+    elif not order.photos_done and min_photos > 0:
+        missing.append("подтверждение, что все фото отправлены")
+    for f in bot.get("fields", []):
+        if f.get("required") and not field_filled((order.details or {}).get(f["key"])):
+            missing.append(f["label"])
+    if bot.get("ask_layout_approval", True) and order.layout_approval is None:
+        missing.append("нужно ли согласование макета")
+    return missing
+
+
+def order_summary(order: Order, cfg: dict) -> str:
+    lines = [f"• Фото: {photos_count(order)} шт."]
+    for f in cfg["bot"].get("fields", []):
+        v = (order.details or {}).get(f["key"])
+        if field_filled(v):
+            lines.append(f"• {f['label']}: {v}")
+    if cfg["bot"].get("ask_layout_approval", True) and order.layout_approval is not None:
+        lines.append("• Согласование макета: " + ("да" if order.layout_approval else "не нужно"))
+    return "\n".join(lines)
+
+
+def mark_completed(order: Order) -> None:
+    order.status = "ready"
+    order.completed_at = utcnow()

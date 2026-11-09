@@ -1,0 +1,464 @@
+"""Связка с FolioImageWorker.
+
+Бот реализует серверную сторону контракта Folio ↔ FolioImageWorker (API v1):
+воркер сам опрашивает GET /folio/image-worker/next, скачивает фото по ссылкам с токеном
+и присылает статусы/превью на POST /folio/image-worker/jobs/{id}. После согласования макета
+бот выдаёт тому же воркеру действие place_print_files.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import uuid
+from pathlib import Path
+from urllib.parse import urlparse
+
+from sqlalchemy.orm import Session
+
+from . import mes, services
+from .config import MEDIA_DIR
+from .models import Chat, ImageJob, Order, Placement, User, utcnow
+from .settings_store import IMAGE_MODELS
+
+log = logging.getLogger(__name__)
+
+POLL_PATH = "/folio/image-worker/next"
+SIZE_RE = re.compile(r"(\d{2,3}(?:[.,]\d)?)\s*[xхX×*]\s*(\d{2,3}(?:[.,]\d)?)")
+FORBIDDEN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\s]+')
+
+# Последнее обращение воркера (для страницы обзора и настроек)
+WORKER_SEEN: dict = {"at": None, "worker_id": "", "provider": "", "models": "", "planner": ""}
+
+
+class ImageJobError(Exception):
+    pass
+
+
+# ---------- настройки ----------
+
+def poll_url(cfg: dict) -> str:
+    base = (cfg["images"].get("public_base_url") or "").rstrip("/")
+    return base + POLL_PATH if base else ""
+
+
+def config_problems(cfg: dict) -> list[str]:
+    im = cfg["images"]
+    problems = []
+    base = urlparse(im.get("public_base_url") or "")
+    if base.scheme != "https" or not base.hostname:
+        problems.append("не задан публичный HTTPS-адрес бота")
+    if not im.get("worker_api_key"):
+        problems.append("не задан общий ключ воркера")
+    if im.get("model") not in IMAGE_MODELS:
+        problems.append("выбрана неизвестная модель")
+    return problems
+
+
+def parse_size(text: str) -> tuple[float, float] | None:
+    m = SIZE_RE.search(text or "")
+    if not m:
+        return None
+    w, h = (float(x.replace(",", ".")) for x in m.groups())
+    if 1 <= w <= 300 and 1 <= h <= 300:
+        return w, h
+    return None
+
+
+def size_for_order(order: Order, cfg: dict) -> tuple[float, float]:
+    im = cfg["images"]
+    keys = {order.offer_id, order.sku} - {""}
+    for line in im.get("sizes", []):
+        if "=" not in line:
+            continue
+        key, value = (x.strip() for x in line.split("=", 1))
+        if key in keys and (size := parse_size(value)):
+            return size
+    for text in (order.product_name, order.offer_id):
+        if size := parse_size(text):
+            return size
+    return parse_size(im.get("default_size", "")) or (30.0, 40.0)
+
+
+def build_prompt(order: Order, cfg: dict) -> str:
+    lines = []
+    for f in cfg["bot"].get("fields", []):
+        v = (order.details or {}).get(f["key"])
+        if services.field_filled(v) and str(v).strip().lower() not in ("нет", "не нужно", "-"):
+            lines.append(f"- {f['label']}: {v}")
+    notes = f"Дополнительно от менеджера: {order.manager_notes}\n" if order.manager_notes.strip() else ""
+    text = (cfg["images"].get("prompt_template") or "{details}")
+    text = (text.replace("{product}", order.product_name or "портрет по фото")
+                .replace("{details}", "\n".join(lines) or "- без особых пожеланий")
+                .replace("{notes}", notes))
+    return text.strip()[:4000]
+
+
+# ---------- фото ----------
+
+def _image_kind(head: bytes) -> str | None:
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def usable_photos(order: Order) -> list:
+    """Фото клиента, которые примет воркер (JPEG/PNG/WEBP, файл скачан), не больше 8."""
+    result = []
+    for att in order.client_photos:
+        if att.blocked:
+            continue
+        path = services.attachment_path(att)
+        if not path:
+            continue
+        with path.open("rb") as fh:
+            if _image_kind(fh.read(16)):
+                result.append(att)
+    return result[:8]
+
+
+# ---------- задания ----------
+
+def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *, prompt: str | None = None,
+               width_cm: float | None = None, height_cm: float | None = None, model: str | None = None,
+               prompt_mode: str | None = None, skip_generation: bool = False) -> ImageJob:
+    if problems := config_problems(cfg):
+        raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
+    active = [j for j in order.image_jobs if j.is_active]
+    if active:
+        raise ImageJobError(f"По заказу уже есть активное задание #{active[0].id}")
+    photos = usable_photos(order)
+    if not photos:
+        raise ImageJobError("Нет фото клиента в формате JPG/PNG/WEBP")
+    w, h = size_for_order(order, cfg)
+    job = ImageJob(
+        order_id=order.id,
+        worker_id=str(uuid.uuid4()),
+        status="pending",
+        prompt=(prompt or build_prompt(order, cfg)).strip()[:4000],
+        model=model or cfg["images"].get("model") or "seedream-5-0-lite",
+        prompt_mode=prompt_mode or cfg["images"].get("prompt_mode") or "direct",
+        width_cm=width_cm or w,
+        height_cm=height_cm or h,
+        skip_generation=skip_generation,
+        offer_label=order.offer_id or "",
+        order_label=order.order_number or order.posting_number or "",
+        input_token=secrets.token_urlsafe(32),
+        input_attachment_ids=[a.id for a in photos],
+        created_by_id=user.id if user else None,
+    )
+    if not job.prompt:
+        raise ImageJobError("Пустая инструкция для генерации")
+    db.add(job)
+    order.status = "generating"
+    db.flush()
+    note_order(db, order, f"🎨 Задание #{job.id} на макет поставлено в очередь воркера "
+                          f"({job.width_cm:g}×{job.height_cm:g} см, фото: {len(photos)})")
+    db.commit()
+    return job
+
+
+def cancel_job(db: Session, job: ImageJob) -> None:
+    if job.status not in ("pending", "claimed"):
+        raise ImageJobError("Отменить можно только задание, которое воркер ещё не принял")
+    job.status = "cancelled"
+    if job.order.status == "generating":
+        job.order.status = "ready"
+    db.commit()
+
+
+def order_chat(order: Order) -> Chat | None:
+    chats = sorted(order.chats, key=lambda c: c.last_message_at or c.created_at)
+    return chats[-1] if chats else None
+
+
+def note_order(db: Session, order: Order, text: str, attention: bool = False, reason: str = "") -> None:
+    chat = order_chat(order)
+    if chat:
+        services.add_note(db, chat, text)
+        if attention:
+            chat.needs_attention = True
+            if reason:
+                chat.handoff_reason = reason
+
+
+# ---------- API воркера ----------
+
+def job_payload(job: ImageJob, cfg: dict) -> dict:
+    base = cfg["images"]["public_base_url"].rstrip("/")
+    return {
+        "action": "generate",
+        "id": job.id,
+        "worker_id": job.worker_id,
+        "prompt": job.prompt,
+        "model": job.model,
+        "prompt_mode": job.prompt_mode,
+        "width_cm": job.width_cm,
+        "height_cm": job.height_cm,
+        "skip_generation": job.skip_generation,
+        "offer_id": job.offer_label,
+        "order_number": job.order_label,
+        "image_urls": [f"{base}/folio/image-worker/input/{job.input_token}/{i}"
+                       for i in range(len(job.input_attachment_ids))],
+    }
+
+
+def placement_payload(p: Placement) -> dict:
+    job = p.job
+    return {
+        "action": "place_print_files",
+        "id": job.id,
+        "worker_id": job.worker_id,
+        "worker_instance_id": p.worker_instance_id,
+        "layout_version": p.layout_version,
+        "operation_id": p.operation_id,
+        "claim_token": p.claim_token,
+        "source_print_file": job.print_file,
+        "destination": {"kind": "worker_print_directory"},
+        "print_files": [{k: f[k] for k in ("serial", "instance_code", "layout_key", "filename")} for f in p.files],
+        "pending_serials": p.pending_serials,
+    }
+
+
+def next_action(db: Session, cfg: dict, worker_installation: str, planner: bool) -> dict | None:
+    # 1. Размещение для этой установки (повторный GET подтверждает захват)
+    placement = (db.query(Placement).filter(Placement.worker_instance_id == worker_installation,
+                                            Placement.status == "pending")
+                 .order_by(Placement.id).first())
+    if placement:
+        return placement_payload(placement)
+    # 2. Генерация: новое задание или уже выданное этой установке, по которому ещё нет статуса
+    q = db.query(ImageJob).filter(
+        (ImageJob.status == "pending")
+        | ((ImageJob.status == "claimed") & (ImageJob.claimed_by == worker_installation)))
+    if not planner:
+        q = q.filter(ImageJob.prompt_mode == "direct")
+    job = q.order_by(ImageJob.id).first()
+    if not job:
+        return None
+    if job.status == "pending":
+        job.status = "claimed"
+        job.claimed_by = worker_installation
+        job.claimed_at = utcnow()
+        db.commit()
+    return job_payload(job, cfg)
+
+
+def input_photo(db: Session, token: str, index: int) -> Path | None:
+    job = db.query(ImageJob).filter(ImageJob.input_token == token).first()
+    if not job or job.status in ("completed", "failed", "unknown", "cancelled"):
+        return None
+    if not 0 <= index < len(job.input_attachment_ids):
+        return None
+    from .models import Attachment
+    att = db.get(Attachment, job.input_attachment_ids[index])
+    return services.attachment_path(att) if att else None
+
+
+class WorkerReportError(Exception):
+    def __init__(self, status: int, detail: str):
+        super().__init__(detail)
+        self.status, self.detail = status, detail
+
+
+FINAL = {"completed", "failed", "unknown"}
+ORDER_OF = ["pending", "claimed", "queued", "generating", "composing", "completed"]
+
+
+def handle_status(db: Session, cfg: dict, job_id: int, worker_installation: str, worker_id: str, status: str,
+                  print_file: str, error: str, preview: bytes | None) -> None:
+    job = db.get(ImageJob, job_id)
+    if not job or job.worker_id != worker_id or job.status == "cancelled":
+        raise WorkerReportError(404, "image_worker_job_unknown")
+    if job.claimed_by and job.claimed_by != worker_installation:
+        raise WorkerReportError(409, "image_worker_result_conflict")
+    if status not in ("queued", "generating", "composing", "completed", "failed", "unknown"):
+        raise WorkerReportError(422, "image_worker_status_invalid")
+    if job.status in FINAL:
+        if status == job.status:
+            return  # повтор того же итогового результата
+        raise WorkerReportError(409, "image_worker_result_conflict")
+    if status in ORDER_OF and ORDER_OF.index(status) < ORDER_OF.index(job.status):
+        return  # запоздавший промежуточный статус
+    order = job.order
+
+    if status == "completed":
+        if not preview or not print_file:
+            raise WorkerReportError(422, "image_worker_preview_required")
+        if not preview.startswith(b"\xff\xd8\xff") or len(preview) > 10 * 1024 * 1024:
+            raise WorkerReportError(422, "image_worker_preview_invalid")
+        folder = MEDIA_DIR / "jobs" / str(job.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "preview.jpg").write_bytes(preview)
+        job.preview_path = f"jobs/{job.id}/preview.jpg"
+        job.print_file = print_file
+        job.completed_at = utcnow()
+        job.status = "completed"
+        job.claimed_by = job.claimed_by or worker_installation
+        order.status = "layout_ready"
+        note_order(db, order, f"🖼 Макет по заданию #{job.id} готов", attention=True,
+                   reason="макет готов — проверьте и отправьте клиенту")
+        db.commit()
+        after_layout_ready(db, cfg, job)
+        return
+
+    job.status = status
+    job.claimed_by = job.claimed_by or worker_installation
+    if status in ("failed", "unknown"):
+        job.error = (error or "").strip()[:1000]
+        order.status = "ready"
+        what = "ошибка генерации" if status == "failed" else "исход платного запроса неизвестен — проверьте вручную"
+        note_order(db, order, f"⚠ Задание #{job.id}: {what}. {job.error}", attention=True,
+                   reason=f"макет: {what}")
+    db.commit()
+
+
+def after_layout_ready(db: Session, cfg: dict, job: ImageJob) -> None:
+    im = cfg["images"]
+    order = job.order
+    try:
+        if order.layout_approval is False and im.get("auto_place_without_approval"):
+            approve_and_place(db, cfg, job, None, "согласование не требуется")
+        elif im.get("auto_send_layout") and order.layout_approval is not False:
+            send_layout(db, cfg, job, None)
+    except ImageJobError as e:
+        note_order(db, order, f"⚠ {e}", attention=True)
+        db.commit()
+
+
+def preview_file(job: ImageJob) -> Path | None:
+    if not job.preview_path:
+        return None
+    p = (MEDIA_DIR / job.preview_path).resolve()
+    return p if p.exists() and MEDIA_DIR.resolve() in p.parents else None
+
+
+def send_layout(db: Session, cfg: dict, job: ImageJob, user: User | None, text: str | None = None) -> None:
+    if job.status != "completed":
+        raise ImageJobError("Макет ещё не готов")
+    preview = preview_file(job)
+    order = job.order
+    chat = order_chat(order)
+    if not preview or not chat:
+        raise ImageJobError("Нет превью или чата с клиентом")
+    msg = services.send_file(db, cfg, chat, f"maket_{order.posting_number or order.id}.jpg", preview.read_bytes(),
+                             "image/jpeg", "manager" if user else "bot", user,
+                             text if text is not None else cfg["images"].get("layout_message", ""))
+    if msg.send_status == "error":
+        raise ImageJobError(f"Не удалось отправить макет: {msg.error}")
+    job.layout_sent_at = utcnow()
+    order.status = "layout_sent"
+    # ответ клиента на макет разбирает бот
+    chat.mode = "bot"
+    chat.needs_attention = False
+    chat.handoff_reason = ""
+    chat.processed_upto_id = max((m.id for m in chat.messages), default=0)
+    services.add_note(db, chat, "Макет отправлен клиенту — бот ждёт согласования")
+    db.commit()
+
+
+def make_files(job: ImageJob, cfg: dict) -> list[dict]:
+    order = job.order
+    im = cfg["images"]
+    ext = im.get("print_ext") or ".jpg"
+    if ext.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):
+        ext = ".jpg"
+    files = []
+    for n in range(1, max(1, order.quantity) + 1):
+        stem = (im.get("filename_template") or "{posting}_{job}_{n}")
+        stem = (stem.replace("{posting}", order.posting_number or f"order{order.id}")
+                    .replace("{order}", order.order_number or "")
+                    .replace("{offer}", order.offer_id or "")
+                    .replace("{job}", str(job.id)).replace("{n}", str(n)))
+        stem = FORBIDDEN_NAME.sub("_", stem).strip("._") or f"job{job.id}_{n}"
+        stem = stem[:200]
+        files.append({"serial": n, "instance_code": f"copy-{n}", "layout_key": stem,
+                      "filename": stem + ext, "status": "pending"})
+    return files
+
+
+def approve_and_place(db: Session, cfg: dict, job: ImageJob, user: User | None, reason: str = "") -> Placement:
+    if job.status != "completed" or not job.print_file:
+        raise ImageJobError("Нет готового печатного файла")
+    if not job.claimed_by:
+        raise ImageJobError("Неизвестно, какой воркер делал макет")
+    if any(p.status in ("mes", "mes_failed", "pending") for p in job.placements):
+        raise ImageJobError("Размещение уже выполняется")
+    if any(p.status == "finished" for p in job.placements):
+        raise ImageJobError("Файлы уже размещены")
+    order = job.order
+    placement = Placement(job_id=job.id, operation_id=str(uuid.uuid4()), claim_token=str(uuid.uuid4()),
+                          layout_version=f"job-{job.id}", worker_instance_id=job.claimed_by)
+    use_mes = cfg.get("mes", {}).get("enabled") and not order.is_test
+    if use_mes:
+        # Имена файлов выдаст MES; пока заказ не создан, воркер это размещение не получает
+        try:
+            mes.start(db, cfg, placement, job)
+        except mes.MesError as e:
+            raise ImageJobError(f"Нельзя создать заказ в MES: {e}") from e
+        placement.files, placement.pending_serials = [], []
+        what = "создаём заказ в MES"
+    else:
+        files = make_files(job, cfg)
+        placement.files, placement.pending_serials = files, [f["serial"] for f in files]
+        placement.status = "pending"
+        what = f"файлов в печать: {len(files)}"
+        if cfg.get("mes", {}).get("enabled") and order.is_test:
+            what += " (тестовый заказ — в MES не отправляется)"
+    db.add(placement)
+    order.status = "approved"
+    who = user.display_name if user else "бот"
+    note_order(db, order, f"✅ Макет согласован ({who}{', ' + reason if reason else ''}); {what}")
+    db.commit()
+    return placement
+
+
+def retry_placement(db: Session, placement: Placement) -> None:
+    if placement.status != "failed":
+        raise ImageJobError("Повторить можно только размещение с ошибкой")
+    failed = [f["serial"] for f in placement.files if f.get("status") != "completed"]
+    placement.pending_serials = failed
+    placement.claim_token = str(uuid.uuid4())
+    placement.status = "pending"
+    placement.error = ""
+    db.commit()
+
+
+def handle_placement_report(db: Session, job_id: int, worker_installation: str, payload: dict) -> str:
+    placement = db.query(Placement).filter(Placement.operation_id == str(payload.get("operation_id"))).first()
+    if (not placement or placement.job_id != job_id or placement.worker_instance_id != worker_installation
+            or payload.get("layout_version") != placement.layout_version):
+        raise WorkerReportError(404, "placement_operation_unknown")
+    if payload.get("claim_token") != placement.claim_token or placement.status != "pending":
+        raise WorkerReportError(409, "placement_claim_stale")
+    files = {f["serial"]: dict(f) for f in placement.files}
+    for item in payload.get("files") or []:
+        serial = item.get("serial") if isinstance(item, dict) else None
+        if serial not in files:
+            raise WorkerReportError(422, "placement_serial_unknown")
+        f = files[serial]
+        f["status"] = "completed" if item.get("status") == "completed" else "failed"
+        for key in ("saved_path", "size_bytes", "sha256", "error"):
+            if key in item:
+                f[key] = item[key]
+    placement.files = [files[k] for k in sorted(files)]
+    if payload.get("status") == "finished":
+        done = all(f.get("status") == "completed" for f in placement.files)
+        placement.status = "finished" if done else "failed"
+        order = placement.job.order
+        if done:
+            order.status = "placed"
+            note_order(db, order, f"🖨 Файлы в производственной папке: "
+                                  + ", ".join(f["filename"] for f in placement.files))
+        else:
+            errors = "; ".join(f"{f['filename']}: {f.get('error', 'ошибка')}" for f in placement.files
+                               if f.get("status") != "completed")
+            placement.error = errors[:1000]
+            note_order(db, order, f"⚠ Размещение не удалось: {errors}", attention=True,
+                       reason="ошибка размещения печатного файла")
+    db.commit()
+    return placement.status

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Вход{% endblock %}
+{% block bare %}
+<div class="login-wrap">
+  <form method="post" action="/login" class="card login">
+    <h1>🎨 Портреты</h1>
+    <p class="muted">Панель управления ботом чатов Ozon</p>
+    {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+    <label>Логин <input name="username" required autofocus autocomplete="username"></label>
+    <label>Пароль <input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="btn primary">Войти</button>
+  </form>
+</div>
+{% endblock %}
