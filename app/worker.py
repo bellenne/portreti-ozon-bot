@@ -252,9 +252,9 @@ def sync_orders(cfg: dict) -> None:
     since = to - timedelta(days=int(cfg["ozon"].get("orders_days", 14)))
     new_orders: list[int] = []
     with SessionLocal() as db:
-        offset = 0
-        for _ in range(20):
-            page = client.fbs_postings(since, to, limit=500, offset=offset)
+        cursor = ""
+        for _ in range(50):
+            page = client.fbs_postings(since, to, limit=100, cursor=cursor)
             for p in page["postings"]:
                 products = p.get("products") or []
                 if not p.get("posting_number") or not _product_matches(products, flt):
@@ -279,9 +279,9 @@ def sync_orders(cfg: dict) -> None:
                 if order.ozon_status == "cancelled" and order.status not in ("done",):
                     order.status = "cancelled"
             db.commit()
-            if not page["has_next"]:
+            if not page["has_next"] or not page["cursor"] or page["cursor"] == cursor:
                 break
-            offset += 500
+            cursor = page["cursor"]
 
         # Пишем первыми покупателям по новым заказам (если включено)
         if cfg["bot"].get("auto_start_chat") and not services.dry_run(cfg):

@@ -190,14 +190,35 @@ class OzonClient:
         return str((data.get("result") or {}).get("chat_id") or data.get("chat_id") or "")
 
     # --- отправления ---
-    def fbs_postings(self, since: datetime, to: datetime, limit: int = 1000, offset: int = 0) -> dict:
+    def fbs_postings(self, since: datetime, to: datetime, limit: int = 100, cursor: str = "") -> dict:
+        """Отправления FBS/rFBS за период. Возвращает {"postings", "cursor", "has_next"}.
+
+        Ozon снял /v3/posting/fbs/list (пагинация offset) — используем /v4 (пагинация cursor),
+        а v3 оставляем запасным вариантом для аккаунтов, где v4 ещё нет.
+        """
         fmt = "%Y-%m-%dT%H:%M:%S.000Z"
-        data = self._post("/v3/posting/fbs/list", {
-            "dir": "DESC",
-            "filter": {"since": since.strftime(fmt), "to": to.strftime(fmt)},
-            "limit": limit,
-            "offset": offset,
-            "with": {"analytics_data": False, "financial_data": False},
-        })
-        result = data.get("result") or {}
-        return {"postings": result.get("postings", []), "has_next": bool(result.get("has_next"))}
+        flt = {"since": since.strftime(fmt), "to": to.strftime(fmt)}
+        try:
+            data = self._post("/v4/posting/fbs/list", {
+                "filter": flt, "limit": limit, "cursor": cursor or "", "sort_dir": "DESC",
+                "with": {"analytics_data": False, "financial_data": False},
+            })
+        except OzonError as e:
+            if e.status != 404:
+                raise
+            offset = int(cursor) if str(cursor).isdigit() else 0
+            data = self._post("/v3/posting/fbs/list", {
+                "dir": "DESC", "filter": flt, "limit": limit, "offset": offset,
+                "with": {"analytics_data": False, "financial_data": False},
+            })
+            result = data.get("result") or {}
+            postings = result.get("postings", [])
+            return {"postings": postings, "cursor": str(offset + len(postings)),
+                    "has_next": bool(result.get("has_next"))}
+        result = data.get("result") if isinstance(data.get("result"), dict) else data
+        postings = result.get("postings") or []
+        next_cursor = str(result.get("cursor") or data.get("cursor") or "")
+        has_next = result.get("has_next", data.get("has_next"))
+        if has_next is None:
+            has_next = bool(next_cursor) and len(postings) >= limit
+        return {"postings": postings, "cursor": next_cursor, "has_next": bool(has_next) and bool(next_cursor)}
