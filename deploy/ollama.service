@@ -1,0 +1,20 @@
+# /etc/systemd/system/ollama.service — Ollama для бота (CPU, 8 ГБ RAM)
+[Unit]
+Description=Ollama Service
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ollama serve
+User=ollama
+Group=ollama
+Restart=always
+RestartSec=3
+Environment="OLLAMA_HOST=127.0.0.1:11434"
+Environment="OLLAMA_KEEP_ALIVE=24h"
+Environment="OLLAMA_NUM_PARALLEL=1"
+# Кэш промптов llama-server по умолчанию до 8 ГБ: на сервере с 8 ГБ RAM его убивает OOM.
+# 1 ГБ хватает (~10 последних чатов).
+Environment="LLAMA_ARG_CACHE_RAM=1024"
+
+[Install]
+WantedBy=default.target
