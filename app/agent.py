@@ -295,6 +295,28 @@ def handoff(db: Session, cfg: dict, chat: Chat, reason: str, notify_client: bool
         services.send_text(db, cfg, chat, cfg["bot"]["handoff_message"], "bot")
 
 
+def _discretion_fallback(chat: Chat, new_msgs: list[Message], fields: list[dict], details: dict) -> dict:
+    """«На ваше усмотрение»: модель иногда подтверждает это в ответе, но не заполняет поле — заполняем сами.
+
+    Поле берём из слов клиента («фон на ваше усмотрение») или из последнего заданного ему вопроса.
+    """
+    text = " ".join(m.text or "" for m in new_msgs)
+    if not _DISCRETION_RE.search(text):
+        return {}
+    empty = [f for f in fields if not services.field_filled(details.get(f["key"]))]
+    said = _stems(text)
+    target = next((f for f in empty if _stems(f["label"]) & said), None)
+    if not target:
+        first_new = min(m.id for m in new_msgs)
+        asked = [m for m in chat.messages if m.id < first_new and m.is_outgoing]
+        if asked:
+            q = _stems(asked[-1].text)
+            scored = sorted(empty, key=lambda f: -len(_stems(f.get("question", "") + " " + f["label"]) & q))
+            if scored and _stems(scored[0].get("question", "") + " " + scored[0]["label"]) & q:
+                target = scored[0]
+    return {target["key"]: DISCRETION} if target else {}
+
+
 _ALL_PHOTOS = re.compile(r"(все|всё)\s+фото|фото\w*\s+(все|всё)|больше\s+(фото\w*\s+)?(нет|не\s+будет)|"
                          r"это\s+(все|всё)|только\s+(эт|одн)|других\s+(фото\w*\s+)?нет", re.I)
 _YES = re.compile(r"(^|\W)(да|все|всё|ага|угу|верно|именно|да,)(\W|$)", re.I)
@@ -372,6 +394,8 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
     decision.extracted, dropped = clean_extracted(decision.extracted, bot.get("fields", []), customer_texts)
     if dropped:
         services.add_note(db, chat, "Бот не записал (клиент этого не говорил): " + "; ".join(dropped))
+    if not decision.extracted:
+        decision.extracted = _discretion_fallback(chat, new_msgs, bot.get("fields", []), order.details or {})
     if decision.extracted:
         details = dict(order.details or {})
         details.update(decision.extracted)
