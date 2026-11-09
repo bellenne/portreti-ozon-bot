@@ -50,7 +50,8 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
                   other_files=other_files, default_prompt=images.build_prompt(order, cfg), default_w=w, default_h=h,
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
-                  usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES)
+                  usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
+                  correction_base=images.correction_base(order), corrections_used=images.corrections_used(order))
 
 
 @router.post("/orders/{order_id}")
@@ -164,6 +165,21 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
                                 prompt_mode="vision" if form.get("prompt_mode") == "vision" else "direct",
                                 skip_generation=form.get("skip_generation") == "1")
         flash(request, f"Задание #{job.id} поставлено в очередь воркера")
+    except images.ImageJobError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/image-job-correction")
+async def image_job_correction(order_id: int, request: Request, user: User = Depends(current_user),
+                               db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    try:
+        job = images.create_correction_job(db, order, cfg, str(form.get("correction", "")), user,
+                                           prompt=str(form.get("prompt", "")).strip() or None)
+        flash(request, f"Доработка #{job.id} поставлена в очередь воркера")
     except images.ImageJobError as e:
         flash(request, str(e), "error")
     return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)

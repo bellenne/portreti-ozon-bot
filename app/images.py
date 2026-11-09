@@ -80,7 +80,44 @@ def size_for_order(order: Order, cfg: dict) -> tuple[float, float]:
     return parse_size(im.get("default_size", "")) or (30.0, 40.0)
 
 
+PROMPT_LIMIT = 4000  # ограничение воркера на длину инструкции
+
+
+def wish_text(order: Order, cfg: dict) -> str:
+    """Пожелания клиента для {background}: ответы анкеты его словами («Фон: как на фото», «Доп. пожелания: нет»)."""
+    from .agent import DISCRETION
+    lines = []
+    for f in cfg["bot"].get("fields", []):
+        v = str((order.details or {}).get(f["key"]) or "").strip()
+        if not v:
+            continue
+        if v == DISCRETION:
+            v = "замените на ваше усмотрение (клиент доверил выбор)"
+        lines.append(f"{f['label']}: {v}")
+    return "\n".join(lines)
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    """Подставляет значения, укорачивая их так, чтобы инструкция уложилась в лимит воркера."""
+    room = PROMPT_LIMIT - len(template) - 10
+    for key, value in values.items():
+        if "{" + key + "}" in template:
+            value = value if len(value) <= max(room, 0) else value[:max(room - 1, 0)] + "…"
+            room -= len(value)
+            template = template.replace("{" + key + "}", value)
+    return template.strip()[:PROMPT_LIMIT]
+
+
+def build_correction_prompt(cfg: dict, correction: str) -> str:
+    from .settings_store import CORRECTION_PROMPT
+    template = cfg["images"].get("correction_template") or CORRECTION_PROMPT
+    return _fill(template, {"correction": correction.strip()})
+
+
 def build_prompt(order: Order, cfg: dict) -> str:
+    template = cfg["images"].get("prompt_template") or "{details}"
+    if "{background}" in template:
+        return _fill(template, {"background": wish_text(order, cfg), "product": order.product_name or ""})
     lines = []
     for f in cfg["bot"].get("fields", []):
         v = (order.details or {}).get(f["key"])
@@ -128,6 +165,8 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
                prompt_mode: str | None = None, skip_generation: bool = False) -> ImageJob:
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
+    db.flush()
+    db.refresh(order)  # список заданий мог устареть в этой сессии
     active = [j for j in order.image_jobs if j.is_active]
     if active:
         raise ImageJobError(f"По заказу уже есть активное задание #{active[0].id}")
@@ -158,6 +197,53 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     db.flush()
     note_order(db, order, f"🎨 Задание #{job.id} на макет поставлено в очередь воркера "
                           f"({job.width_cm:g}×{job.height_cm:g} см, фото: {len(photos)})")
+    db.commit()
+    return job
+
+
+def corrections_used(order: Order) -> int:
+    return sum(1 for j in order.image_jobs if j.is_correction and j.status not in ("cancelled", "failed"))
+
+
+def correction_base(order: Order) -> ImageJob | None:
+    """Последний готовый макет с превью — его и дорабатываем."""
+    done = [j for j in order.image_jobs if j.status == "completed" and j.preview_path]
+    return done[-1] if done else None
+
+
+def create_correction_job(db: Session, order: Order, cfg: dict, correction: str, user: User | None = None,
+                          *, prompt: str | None = None) -> ImageJob:
+    """Доработка последнего макета: на вход нейросети идёт его превью, инструкция — промпт доработки."""
+    if problems := config_problems(cfg):
+        raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
+    db.flush()
+    db.refresh(order)  # список заданий мог устареть в этой сессии
+    if any(j.is_active for j in order.image_jobs):
+        raise ImageJobError("По заказу уже есть активное задание")
+    base = correction_base(order)
+    if not base or not preview_file(base):
+        raise ImageJobError("Нет готового макета для доработки")
+    if not correction.strip() and not prompt:
+        raise ImageJobError("Пустые правки")
+    limit = int(cfg["images"].get("max_corrections", 3) or 0)
+    if user is None and corrections_used(order) >= limit:
+        raise ImageJobError(f"достигнут лимит доработок ({limit})")
+    job = ImageJob(
+        order_id=order.id, worker_id=str(uuid.uuid4()), status="pending", kind="correction",
+        base_job_id=base.id, correction=correction.strip()[:2000],
+        prompt=(prompt or build_correction_prompt(cfg, correction)).strip()[:PROMPT_LIMIT],
+        model=base.model or cfg["images"].get("model") or "seedream-5-0-lite",
+        prompt_mode=cfg["images"].get("prompt_mode") or "direct",
+        width_cm=base.width_cm, height_cm=base.height_cm, skip_generation=False,
+        offer_label=base.offer_label, order_label=base.order_label,
+        input_token=secrets.token_urlsafe(32), input_attachment_ids=[],
+        created_by_id=user.id if user else None,
+    )
+    db.add(job)
+    order.status = "generating"
+    db.flush()
+    note_order(db, order, f"✏️ Задание #{job.id}: доработка макета #{base.id} "
+                          f"(доработка {corrections_used(order)} из {limit}): {job.correction[:300]}")
     db.commit()
     return job
 
@@ -203,7 +289,7 @@ def job_payload(job: ImageJob, cfg: dict) -> dict:
         "offer_id": job.offer_label,
         "order_number": job.order_label,
         "image_urls": [f"{base}/folio/image-worker/input/{job.input_token}/{i}"
-                       for i in range(len(job.input_attachment_ids))],
+                       for i in range(job.input_count)],
     }
 
 
@@ -252,8 +338,10 @@ def input_photo(db: Session, token: str, index: int) -> Path | None:
     job = db.query(ImageJob).filter(ImageJob.input_token == token).first()
     if not job or job.status in ("completed", "failed", "unknown", "cancelled"):
         return None
-    if not 0 <= index < len(job.input_attachment_ids):
+    if not 0 <= index < job.input_count:
         return None
+    if job.is_correction:
+        return preview_file(job.base_job) if job.base_job else None
     from .models import Attachment
     att = db.get(Attachment, job.input_attachment_ids[index])
     return services.attachment_path(att) if att else None

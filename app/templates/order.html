@@ -76,11 +76,12 @@
       {% for job in order.image_jobs|reverse %}
       <div class="job {{ 'job-old' if not loop.first }}">
         <div class="job-head">
-          <b>Задание #{{ job.id }}</b>
+          <b>{{ 'Доработка' if job.is_correction else 'Задание' }} #{{ job.id }}</b>{% if job.is_correction %} <span class="muted small">← макет #{{ job.base_job_id }}</span>{% endif %}
           <span class="badge {{ 'st-ready' if job.status == 'completed' else ('hot' if job.status in ['failed', 'unknown'] else 'st-generating') }}">{{ job.status_label }}</span>
           <span class="muted small">{{ job.width_cm|round(1) }}×{{ job.height_cm|round(1) }} см · {{ job.model }}{% if job.skip_generation %} · без генерации{% endif %} · {{ job.created_at|dt('%d.%m %H:%M') }}</span>
         </div>
         {% if job.error %}<p class="err small">{{ job.error }}</p>{% endif %}
+        {% if job.is_correction and job.correction %}<p class="small">Правки: {{ job.correction }}</p>{% endif %}
         {% if job.preview_path %}
         <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
         {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}</p>{% endif %}
@@ -121,6 +122,17 @@
       {% endfor %}
 
       {% set last = order.last_image_job %}
+      {% set base = correction_base %}
+      {% if base and not (last and last.is_active) %}
+      <details>
+        <summary class="btn small">✏️ Доработать макет #{{ base.id }}</summary>
+        <form method="post" action="/orders/{{ order.id }}/image-job-correction" class="form">
+          <p class="small muted">Нейросеть получит превью макета #{{ base.id }} и промпт доработки. Доработок: {{ corrections_used }} из {{ cfg.images.max_corrections }} (вручную лимит не действует).</p>
+          <label>Правки клиента <textarea name="correction" rows="3" required></textarea></label>
+          <button class="btn primary">Отправить на доработку</button>
+        </form>
+      </details>
+      {% endif %}
       {% if not last or not last.is_active %}
       <details {{ 'open' if not order.image_jobs }}>
         <summary class="btn small">{{ 'Сгенерировать новый макет' if order.image_jobs else '🎨 Сгенерировать макет' }}</summary>

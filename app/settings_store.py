@@ -1,5 +1,6 @@
 """Настройки, редактируемые из интерфейса. Хранятся в таблице settings по разделам."""
 import copy
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,13 @@ DEFAULT_FIELDS = [
      "question": "Есть ли ещё пожелания?", "required": False},
 ]
 
-DEFAULT_PROMPT = (
+_PROMPTS = Path(__file__).parent / "prompts"
+# Рабочие промпты нейросети: создание макета ({background} — пожелания клиента) и доработка
+# готового превью ({correction} — правки клиента). Лимит воркера — 4000 символов вместе с подстановкой.
+CREATE_PROMPT = (_PROMPTS / "create.txt").read_text(encoding="utf-8").strip()
+CORRECTION_PROMPT = (_PROMPTS / "correction.txt").read_text(encoding="utf-8").strip()
+
+LEGACY_PROMPT = (
     "Создай художественный портрет по фотографиям клиента для печати на холсте.\n"
     "Товар: {product}\n"
     "Пожелания клиента:\n{details}\n"
@@ -99,7 +106,10 @@ DEFAULTS: dict[str, dict] = {
         "worker_api_key": "",         # общий ключ бота и воркера (WORKER_API_KEY)
         "model": "seedream-5-0-lite",
         "prompt_mode": "direct",
-        "prompt_template": DEFAULT_PROMPT,
+        "prompt_template": CREATE_PROMPT,
+        "correction_template": CORRECTION_PROMPT,
+        "auto_correction": True,      # правки клиента к макету сразу отправлять на доработку
+        "max_corrections": 3,         # сколько доработок по заказу, дальше — менеджер
         "sizes": [],                  # строки "артикул=30x40"
         "default_size": "30x40",
         "auto_generate": True,        # ставить в генерацию, когда бот собрал данные

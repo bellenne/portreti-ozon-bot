@@ -154,8 +154,14 @@
       </select></label>
     <label>Размер по умолчанию, см <input name="default_size" value="{{ im.default_size }}" placeholder="30x40"></label>
   </div>
-  <label>Шаблон инструкции для генерации (<code>{product}</code>, <code>{details}</code> — ответы анкеты, <code>{notes}</code> — заметки менеджера)
-    <textarea name="prompt_template" rows="7">{{ im.prompt_template }}</textarea></label>
+  <label>Промпт создания макета — <code>{background}</code> заменяется пожеланиями клиента из анкеты («Фон: как на фото», «Доп. пожелания: нет»). Для старых шаблонов работают <code>{details}</code>, <code>{notes}</code>, <code>{product}</code>. Вместе с подстановкой — не длиннее 4000 символов.
+    <textarea name="prompt_template" rows="12">{{ im.prompt_template }}</textarea></label>
+  <label>Промпт доработки макета — нейросеть получает <b>превью последнего макета</b>, <code>{correction}</code> заменяется правками клиента его словами.
+    <textarea name="correction_template" rows="12">{{ im.correction_template }}</textarea></label>
+  <div class="row">
+    <label class="check"><input type="checkbox" name="auto_correction" value="1" {{ 'checked' if im.auto_correction }}> Правки клиента к макету сразу отправлять на доработку</label>
+    <label>Доработок на заказ, потом — менеджер <input type="number" name="max_corrections" value="{{ im.max_corrections }}" min="0"></label>
+  </div>
   <label>Размеры по артикулам — строки вида <code>PORT-30x40=30x40</code> (ширина×высота видимой части, см). Если артикула нет в списке, размер берётся из названия товара, иначе — по умолчанию.
     <textarea name="sizes" rows="3">{{ im.sizes|join('\n') }}</textarea></label>
 

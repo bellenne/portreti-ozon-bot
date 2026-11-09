@@ -287,6 +287,10 @@ class ImageJob(Base):
     order_label: Mapped[str] = mapped_column(String(128), default="")
     input_token: Mapped[str] = mapped_column(String(64), unique=True)
     input_attachment_ids: Mapped[list] = mapped_column(JSON, default=list)
+    # create — макет по фото клиента; correction — доработка превью задания base_job_id по правкам клиента
+    kind: Mapped[str] = mapped_column(String(16), default="create")
+    base_job_id: Mapped[int | None] = mapped_column(ForeignKey("image_jobs.id"), nullable=True)
+    correction: Mapped[str] = mapped_column(Text, default="")
     claimed_by: Mapped[str] = mapped_column(String(36), default="")  # X-Folio-Worker-Id
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     print_file: Mapped[str] = mapped_column(Text, default="")
@@ -300,6 +304,15 @@ class ImageJob(Base):
 
     order: Mapped[Order] = relationship(back_populates="image_jobs")
     placements: Mapped[list["Placement"]] = relationship(back_populates="job", order_by="Placement.id")
+    base_job: Mapped["ImageJob | None"] = relationship(remote_side="ImageJob.id")
+
+    @property
+    def is_correction(self) -> bool:
+        return self.kind == "correction"
+
+    @property
+    def input_count(self) -> int:
+        return 1 if self.is_correction else len(self.input_attachment_ids or [])
 
     @property
     def status_label(self) -> str:

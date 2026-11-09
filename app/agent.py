@@ -639,9 +639,25 @@ def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: D
             chat.handoff_reason = "макет согласован — отправьте файл в печать"
         db.commit()
         return
-    changes = decision.layout_changes or " ".join(m.text for m in new_msgs if m.text).strip()
+    # правки — словами клиента (пересказ модели теряет детали), пересказ — запасной вариант
+    changes = "\n".join(m.text.strip() for m in new_msgs if (m.text or "").strip()) or decision.layout_changes
     stamp = f"Правки клиента к макету{' #' + str(job.id) if job else ''}: {changes}"
     order.manager_notes = (order.manager_notes + "\n" + stamp).strip()
+    db.commit()
+    im = cfg.get("images", {})
+    if im.get("enabled") and im.get("auto_correction", True) and changes:
+        if services.dry_run(cfg) and not chat.is_test:
+            services.add_note(db, chat, f"🧪 Тестовый режим: в боевом режиме макет ушёл бы на доработку: {changes}")
+        else:
+            try:
+                images.create_correction_job(db, order, cfg, changes)
+                text = decision.reply or "Спасибо! Передали правки, пришлём обновлённый макет в этот чат."
+                services.send_text(db, cfg, chat, text, "bot")
+                chat.bot_replies += 1
+                db.commit()
+                return
+            except images.ImageJobError as e:
+                services.add_note(db, chat, f"⚠ Доработка не запущена автоматически: {e}")
     order.status = "ready"
     db.commit()
     if decision.reply:
