@@ -212,7 +212,7 @@ def correction_base(order: Order) -> ImageJob | None:
 
 
 def create_correction_job(db: Session, order: Order, cfg: dict, correction: str, user: User | None = None,
-                          *, prompt: str | None = None) -> ImageJob:
+                          *, prompt: str | None = None, base_job_id: int | None = None) -> ImageJob:
     """Доработка последнего макета: на вход нейросети идёт его превью, инструкция — промпт доработки."""
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
@@ -221,6 +221,8 @@ def create_correction_job(db: Session, order: Order, cfg: dict, correction: str,
     if any(j.is_active for j in order.image_jobs):
         raise ImageJobError("По заказу уже есть активное задание")
     base = correction_base(order)
+    if base_job_id:
+        base = next((j for j in order.image_jobs if j.id == base_job_id and j.status == "completed"), None)
     if not base or not preview_file(base):
         raise ImageJobError("Нет готового макета для доработки")
     if not correction.strip() and not prompt:
@@ -469,7 +471,36 @@ def make_files(job: ImageJob, cfg: dict) -> list[dict]:
     return files
 
 
+def printing_job(order: Order) -> ImageJob | None:
+    """Вариант, который уже отправлен в печать (размещается или размещён)."""
+    for j in order.image_jobs:
+        if any(p.status in ("mes", "mes_failed", "pending", "finished") for p in j.placements):
+            return j
+    return None
+
+
+def mark_approved(db: Session, job: ImageJob, user: User | None, reason: str = "") -> None:
+    """Отмечает вариант макета согласованным, не отправляя в печать (например, клиент согласовал не в чате)."""
+    if job.status != "completed":
+        raise ImageJobError("Согласовать можно только готовый макет")
+    order = job.order
+    printing = printing_job(order)
+    if printing and printing.id != job.id:
+        raise ImageJobError(f"В печать уже отправлен макет #{printing.id}")
+    order.approved_job_id = job.id
+    if order.status not in ("placed", "done"):
+        order.status = "approved"
+    who = user.display_name if user else "бот"
+    note_order(db, order, f"✅ Макет #{job.id} отмечен согласованным ({who}{', ' + reason if reason else ''})")
+    db.commit()
+
+
 def approve_and_place(db: Session, cfg: dict, job: ImageJob, user: User | None, reason: str = "") -> Placement:
+    db.flush()
+    db.refresh(job.order)
+    printing = printing_job(job.order)
+    if printing and printing.id != job.id:
+        raise ImageJobError(f"В печать уже отправлен макет #{printing.id} — другой вариант отправить нельзя")
     if job.status != "completed" or not job.print_file:
         raise ImageJobError("Нет готового печатного файла")
     if not job.claimed_by:
@@ -499,8 +530,10 @@ def approve_and_place(db: Session, cfg: dict, job: ImageJob, user: User | None, 
             what += " (тестовый заказ — в MES не отправляется)"
     db.add(placement)
     order.status = "approved"
+    order.approved_job_id = job.id
     who = user.display_name if user else "бот"
-    note_order(db, order, f"✅ Макет согласован ({who}{', ' + reason if reason else ''}); {what}")
+    variant = "" if job.id == (order.last_image_job.id if order.last_image_job else None) else " (не последний вариант)"
+    note_order(db, order, f"✅ Макет #{job.id}{variant} согласован ({who}{', ' + reason if reason else ''}); {what}")
     db.commit()
     return placement
 

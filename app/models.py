@@ -83,6 +83,8 @@ class Order(Base):
     status: Mapped[str] = mapped_column(String(32), default="new", index=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)  # ответы анкеты: key -> value
     photos_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    # какой вариант макета согласован (клиентом в чате или менеджером вручную)
+    approved_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     layout_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     manager_notes: Mapped[str] = mapped_column(Text, default="")
     is_test: Mapped[bool] = mapped_column(Boolean, default=False)

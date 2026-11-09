@@ -63,6 +63,16 @@
         {% endfor %}
       </div>
       {% else %}<p class="muted">Фото пока нет</p>{% endif %}
+      <details class="upload">
+        <summary class="btn small">📎 Добавить фото вручную</summary>
+        <form method="post" action="/orders/{{ order.id }}/photos/upload" enctype="multipart/form-data" class="form">
+          <p class="small muted">Если Ozon не отдал фото или клиент прислал ссылку. Фото будет считаться фото клиента и пойдёт в макет.</p>
+          <label>Файлы <input type="file" name="files" accept="image/*" multiple></label>
+          <label>или ссылки, по одной в строке — файл из чата Ozon, Google Диск, Яндекс Диск, прямая ссылка на картинку
+            <textarea name="urls" rows="2" placeholder="https://drive.google.com/file/d/…/view"></textarea></label>
+          <button class="btn primary">Добавить</button>
+        </form>
+      </details>
       {% if other_files %}
       <h3>Другие файлы</h3>
       <ul class="files">
@@ -85,6 +95,15 @@
         {% if job.preview_path %}
         <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
         {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}</p>{% endif %}
+        {% if order.approved_job_id == job.id %}<p class="small"><span class="badge st-ready">✅ согласован</span></p>{% endif %}
+        {% if job.status == 'completed' and not printing_job %}
+        <div class="actions">
+          {% if order.approved_job_id != job.id %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/approve"><button class="btn small" title="Клиент согласовал этот вариант (в печать не отправляется)">✅ Согласован</button></form>
+          {% endif %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/place" onsubmit="return confirm('Отправить в печать макет #{{ job.id }}{{ '' if loop.first else ' (это не последний вариант)' }}?')"><button class="btn small {{ 'primary' if order.approved_job_id == job.id }}">🖨 В печать этот вариант</button></form>
+        </div>
+        {% endif %}
         {% endif %}
         {% if loop.first %}
           {% if job.status in ['pending', 'claimed'] %}
@@ -95,9 +114,6 @@
             <div class="actions">
               <button class="btn primary">📤 Отправить клиенту на согласование</button>
             </div>
-          </form>
-          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/place" onsubmit="return confirm('Отправить печатный файл в производство без согласования с клиентом?')">
-            <button class="btn small">🖨 Согласовано — в печать</button>
           </form>
           {% endif %}
         {% endif %}
@@ -128,6 +144,8 @@
         <summary class="btn small">✏️ Доработать макет #{{ base.id }}</summary>
         <form method="post" action="/orders/{{ order.id }}/image-job-correction" class="form">
           <p class="small muted">Нейросеть получит превью макета #{{ base.id }} и промпт доработки. Доработок: {{ corrections_used }} из {{ cfg.images.max_corrections }} (вручную лимит не действует).</p>
+          <label>Какой вариант дорабатывать
+            <select name="base_job_id">{% for j in order.image_jobs|reverse if j.status == 'completed' and j.preview_path %}<option value="{{ j.id }}">#{{ j.id }}{{ ' — последний' if loop.first }}{{ ' — согласован' if order.approved_job_id == j.id }}</option>{% endfor %}</select></label>
           <label>Правки клиента <textarea name="correction" rows="3" required></textarea></label>
           <button class="btn primary">Отправить на доработку</button>
         </form>

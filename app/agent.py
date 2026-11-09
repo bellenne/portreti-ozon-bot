@@ -620,9 +620,27 @@ def _auto_generate(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
         db.commit()
 
 
+_EARLIER_VARIANT = re.compile(r"перв\w*\s+(вариант|макет)|втор\w*\s+(вариант|макет)|предыдущ|прошл\w*\s+(вариант|макет)|"
+                              r"не\s+последн|тот\s+(вариант|макет)|прежн\w*\s+(вариант|макет)|старый\s+(вариант|макет)|"
+                              r"(вариант|макет)\s*(№|#)?\s*[1-9]\b|самый\s+первый|раньше\s+был\w*\s+лучше", re.I)
+
+
 def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: Decision,
                    new_msgs: list[Message]) -> None:
     job = order.last_image_job
+    variants = [j for j in order.image_jobs if j.status == "completed"]
+    text = " ".join(m.text or "" for m in new_msgs)
+    if decision.layout_accepted and len(variants) > 1 and _EARLIER_VARIANT.search(text):
+        # «давайте первый вариант» — бот не угадывает, какой; выбирает менеджер в заказе
+        services.add_note(db, chat, "Клиент выбрал не последний вариант макета — выберите его в заказе "
+                                    "кнопкой «🖨 В печать этот вариант»")
+        order.status = "layout_sent"
+        db.commit()
+        if decision.reply:
+            services.send_text(db, cfg, chat, decision.reply, "bot")
+            chat.bot_replies += 1
+        handoff(db, cfg, chat, "клиент выбрал не последний вариант макета", notify_client=not decision.reply)
+        return
     if decision.layout_accepted:
         text = cfg["images"].get("approved_message") or decision.reply
         if text:

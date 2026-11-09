@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response, Streamin
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from .. import images, mes, services
+from .. import agent, images, mes, services, uploads
 from ..db import get_db
 from ..models import IMAGE_JOB_STATUSES, ORDER_STATUSES, Attachment, ImageJob, Order, Placement, User, utcnow
 from ..ozon import OzonError
@@ -51,7 +51,8 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
                   other_files=other_files, default_prompt=images.build_prompt(order, cfg), default_w=w, default_h=h,
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
-                  correction_base=images.correction_base(order), corrections_used=images.corrections_used(order))
+                  correction_base=images.correction_base(order), corrections_used=images.corrections_used(order),
+                  printing_job=images.printing_job(order))
 
 
 @router.post("/orders/{order_id}")
@@ -170,6 +171,45 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
     return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)
 
 
+@router.post("/orders/{order_id}/photos/upload")
+async def photos_upload(order_id: int, request: Request, user: User = Depends(current_user),
+                        db: Session = Depends(get_db)):
+    """Менеджер добавляет фото клиента: файлами и/или ссылками (по одной в строке)."""
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    items, errors = [], []
+    for f in form.getlist("files")[:uploads.MAX_FILES]:
+        if getattr(f, "filename", ""):
+            content = await f.read(uploads.MAX_BYTES + 1)
+            if len(content) > uploads.MAX_BYTES:
+                errors.append(f"{f.filename}: больше 25 МБ")
+            elif not services.looks_like_image(content, f.content_type or ""):
+                errors.append(f"{f.filename}: не изображение")
+            else:
+                items.append((f.filename, content, f.content_type or ""))
+    links = [x.strip() for x in str(form.get("urls", "")).splitlines() if x.strip()][:uploads.MAX_FILES]
+    for url in links:
+        try:
+            content, mime, name = uploads.fetch_url(cfg, url)
+            items.append((name, content, mime))
+        except uploads.UploadError as e:
+            errors.append(f"{url[:60]}: {e}")
+    try:
+        if items:
+            n = uploads.add_photos(db, order, items, user, "загрузка менеджером")
+            flash(request, f"Добавлено фото: {n}" + (". Не получилось: " + "; ".join(errors) if errors else ""),
+                  "warn" if errors else "ok")
+            chat = images.order_chat(order)
+            if chat:
+                agent.photos_settled(db, cfg, chat)  # если бот только ждал фото — завершит сбор
+        else:
+            flash(request, "Ничего не добавлено. " + "; ".join(errors or ["Выберите файлы или вставьте ссылки"]), "error")
+    except uploads.UploadError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
 @router.post("/orders/{order_id}/image-job-correction")
 async def image_job_correction(order_id: int, request: Request, user: User = Depends(current_user),
                                db: Session = Depends(get_db)):
@@ -177,8 +217,10 @@ async def image_job_correction(order_id: int, request: Request, user: User = Dep
     cfg = get_settings(db)
     form = await request.form()
     try:
+        base_id = str(form.get("base_job_id", ""))
         job = images.create_correction_job(db, order, cfg, str(form.get("correction", "")), user,
-                                           prompt=str(form.get("prompt", "")).strip() or None)
+                                           prompt=str(form.get("prompt", "")).strip() or None,
+                                           base_job_id=int(base_id) if base_id.isdigit() else None)
         flash(request, f"Доработка #{job.id} поставлена в очередь воркера")
     except images.ImageJobError as e:
         flash(request, str(e), "error")
@@ -200,7 +242,10 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
             flash(request, "Макет отправлен клиенту")
         elif action == "place":
             images.approve_and_place(db, cfg, job, user, "вручную")
-            flash(request, "Файлы поставлены в очередь на размещение")
+            flash(request, f"Макет #{job.id} отправлен в печать")
+        elif action == "approve":
+            images.mark_approved(db, job, user, "вручную")
+            flash(request, f"Макет #{job.id} отмечен согласованным")
         else:
             raise HTTPException(404)
     except images.ImageJobError as e:
