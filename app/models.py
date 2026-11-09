@@ -65,6 +65,19 @@ class Setting(Base):
     value: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+def price_amount(value) -> float:
+    """Цена из Ozon: v3 — строка «830.00», v4 — {"amount": "830", "currency": "RUB"}."""
+    if isinstance(value, dict):
+        value = value.get("amount")
+    if isinstance(value, str) and value.startswith("{"):  # старые записи: str(dict)
+        import ast
+        try:
+            value = ast.literal_eval(value).get("amount")
+        except (ValueError, SyntaxError, AttributeError):
+            return 0.0
+    return float(str(value or 0).replace(",", "."))
+
+
 class Order(Base):
     __tablename__ = "orders"
 
@@ -108,9 +121,9 @@ class Order(Base):
         products = (self.raw or {}).get("products") if isinstance(self.raw, dict) else None
         try:
             if products:
-                return sum(float(p.get("price") or 0) * int(p.get("quantity") or 1) for p in products)
+                return sum(price_amount(p.get("price")) * int(p.get("quantity") or 1) for p in products)
             if self.price:
-                return float(self.price) * (self.quantity or 1)
+                return price_amount(self.price) * (self.quantity or 1)
         except (TypeError, ValueError):
             return None
         return None

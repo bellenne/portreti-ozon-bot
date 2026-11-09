@@ -10,7 +10,7 @@ from sqlalchemy import func
 
 from . import agent, images, mes, services
 from .db import SessionLocal
-from .models import Attachment, Chat, Message, Order, utcnow
+from .models import Attachment, Chat, Message, Order, price_amount, utcnow
 from .ozon import OzonError, parse_dt
 from .settings_store import get_settings
 
@@ -280,7 +280,7 @@ def sync_orders(cfg: dict) -> None:
                 if products:
                     order.offer_id = str(products[0].get("offer_id", ""))
                     order.sku = str(products[0].get("sku", ""))
-                    order.price = str(products[0].get("price", ""))
+                    order.price = f"{price_amount(products[0].get('price')):g}"
                 order.quantity = sum(int(x.get("quantity", 1) or 1) for x in products) or 1
                 order.in_process_at = parse_dt(p.get("in_process_at"))
                 order.shipment_date = parse_dt(p.get("shipment_date"))
