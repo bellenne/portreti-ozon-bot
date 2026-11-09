@@ -22,7 +22,26 @@ DISCRETION = "на усмотрение художника"
 # признаки того, что модель записала не ответ клиента, а вопрос/варианты/заглушку
 _NOT_ANSWER = re.compile(r"\?|нужен выбор|на выбор|не указан|не заполн|уточн|неизвестн|не выбран|не решил|"
                          r"предлож|вариант|^\s*(null|none|-|—)\s*$", re.I)
-_DISCRETION_RE = re.compile(r"усмотрен|на ваш (вкус|выбор)|придумайте|сами реш|как лучше|доверя|на свой вкус", re.I)
+_DISCRETION_RE = re.compile(r"усмотрен|на ваш (вкус|выбор)|придумайте|сами реш|как лучше|доверя|на свой вкус|"
+                            r"фантази|выбор за вами|на ваше решение|без разницы|не важно какой|любой фон", re.I)
+# «оставьте как есть / оригинальный фон» и т.п. — ответ «как на фото»
+_AS_IS_SAID = re.compile(r"остав\w*|как есть|оригинал\w*|не меня\w*|без изменени|как на фото|исходн|прежн|старый фон", re.I)
+_AS_IS_VALUE = re.compile(r"как на (фото|оригинал)|как есть|оригинал|без изменени|исходн|остав|прежн|старый", re.I)
+# «пожеланий нет»
+_NO_WISHES = re.compile(r"пожелани\w*\s+(больше\s+)?нет|без\s+пожелани|больше\s+ничего|ничего\s+(больше\s+)?не\s+нужно|"
+                        r"нет\s+пожелани|других\s+пожелани\w*\s+нет|больше\s+нет", re.I)
+# согласование макета — решаем по словам клиента, а не по догадке модели
+_APPROVAL_NO = re.compile(r"без\s+согласовани|макет\w*\s+не\s+(нуж|надо|обязат)|не\s+(нуж\w*|надо)\s+(согласов|макет|присыла)|"
+                          r"сразу\s+(в\s+)?печат|без\s+макета|согласовыв\w*\s+не\s+(нуж|надо)|не\s+буду\s+согласов", re.I)
+_APPROVAL_YES = re.compile(r"посмотр\w*\s+(на\s+)?(готов\w*\s+)?макет|макет\w*\s+(хочу|хотел\w*|нуж\w*|посмотр|покаж)|"
+                           r"(хочу|хотел\w*|прошу|нужно|надо|давайте)\s+(\w+\s+)?(согласова|посмотр\w*\s+макет)|"
+                           r"согласуйте|покажите\s+макет|предварительн\w*\s+(просмотр|посмотр|показ|согласов)|"
+                           r"с\s+согласованием|согласова\w*\s+(со\s+мной|макет)|пришлите\s+макет", re.I)
+_APPROVAL_TOPIC = re.compile(r"макет|согласов|эскиз|печат", re.I)
+# отмена, возврат, жалоба — всегда к менеджеру
+_CANCEL = re.compile(r"отмен|возврат|верн\w*\s+(мне\s+)?(деньг|средств|оплат)|жалоб|претензи|обман|мошен", re.I)
+# ссылки (кроме файлов Ozon) бот открыть не может
+_LINK = re.compile(r"https?://(?![^\s)]*ozon\.ru)[^\s)\]]+", re.I)
 _WORD = re.compile(r"[a-zа-яё0-9]+", re.I)
 
 YES = {"да", "yes", "true", "нужно", "нужен", "надо", "1"}
@@ -99,6 +118,9 @@ def clean_extracted(extracted: dict, fields: list[dict], customer_texts: list[st
         v = str(value).strip()
         if _DISCRETION_RE.search(v) and _DISCRETION_RE.search(said):
             kept[key] = DISCRETION
+            continue
+        if _AS_IS_VALUE.search(v) and _AS_IS_SAID.search(said) and not _NOT_ANSWER.search(v):
+            kept[key] = v
             continue
         stems = _stems(v)
         q_stems = _stems(questions.get(key, ""))
@@ -188,9 +210,19 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         "photos_done=true ставь только когда клиент подтвердил, что больше фото не будет.",
         "- Если клиент спрашивает, почему его фото «скрыты на время проверки», объясни: это автоматическая "
         "проверка Ozon, фото станут доступны после неё, присылать заново не нужно.",
-        "- Не придумывай цены, сроки, скидки, условия доставки, возврата и оплаты — их знает только менеджер.",
+        "- Ты НЕ видишь фотографии. Никогда не оценивай их качество, содержание и не пиши, что фото «подходят» "
+        "или «их достаточно».",
+        "- Сообщай клиенту только факты из «Информации о магазине». Не придумывай цены, сроки, способы доставки, "
+        "скидки, гарантии и услуги. Не обещай того, чего там нет (коллаж из нескольких фото, особый стиль, "
+        "надпись, срочное изготовление и т.п.): если клиент спрашивает, можно ли так сделать, а в информации "
+        "о магазине этого нет — handoff=true.",
+        "- Ссылки (Google Диск, Яндекс Диск, облака) ты открыть не можешь. Если клиент прислал ссылку вместо фото — "
+        "попроси прислать фото прямо в этот чат как изображение (не ссылкой и не файлом-документом).",
+        "- Не здоровайся повторно, если магазин уже писал клиенту.",
         "- handoff=true, если: клиент просит менеджера/человека; недоволен или жалуется; хочет отменить, "
-        "вернуть или изменить заказ; спрашивает то, чего нет в информации выше; ты не понимаешь, что он хочет.",
+        "вернуть или изменить заказ; просит сделать срочно или успеть к определённой дате; спрашивает то, "
+        "чего нет в информации выше; "
+        "ты не понимаешь, что он хочет.",
         "- Никогда не говори, что ты нейросеть или бот, если клиент не спрашивает прямо.",
     ]
     if bot.get("extra_rules"):
@@ -253,6 +285,8 @@ def build_transcript(messages: list[Message], limit: int) -> str:
             parts.append(f"[файл: {others} шт.]")
         if text:
             parts.append(text[:1000])
+            if m.author == "customer" and _LINK.search(text):
+                parts.append("[это ссылка, а не фото — открыть её мы не можем]")
         if parts:
             lines.append(f"{who}: {' '.join(parts)}")
     return "\n".join(lines)
@@ -317,6 +351,42 @@ def _discretion_fallback(chat: Chat, new_msgs: list[Message], fields: list[dict]
     return {target["key"]: DISCRETION} if target else {}
 
 
+_MORE_PHOTOS = re.compile(r"(ещ[её]|сейчас|потом|позже)\s+(\w+\s+)?(фото|пришл|отправл|скин)|не\s+все\s+фото|"
+                          r"ещ[её]\s+(одн|пар|нескольк)", re.I)
+
+
+def _approval_from_text(chat: Chat, new_msgs: list[Message], llm_value: bool | None) -> bool | None:
+    """Нужно ли согласование макета — по словам клиента.
+
+    Явные фразы («посмотреть макет», «без согласования») решают сами; ответ модели принимается,
+    только если клиент говорил о макете или отвечал на вопрос о нём (иначе модель часто гадает).
+    """
+    text = " ".join(m.text or "" for m in new_msgs)
+    if _APPROVAL_NO.search(text):
+        return False
+    if _APPROVAL_YES.search(text):
+        return True
+    if llm_value is None:
+        return None
+    first_new = min(m.id for m in new_msgs)
+    asked = [m for m in chat.messages if m.id < first_new and m.is_outgoing]
+    if _APPROVAL_TOPIC.search(text) or (asked and _APPROVAL_TOPIC.search(asked[-1].text or "")):
+        return llm_value
+    return None
+
+
+def _no_wishes_fallback(new_msgs: list[Message], fields: list[dict], details: dict, extracted: dict) -> dict:
+    """«Пожеланий нет» → поле пожеланий = «нет», если оно пустое (иначе обязательное поле держит заказ)."""
+    text = " ".join(m.text or "" for m in new_msgs)
+    if not _NO_WISHES.search(text):
+        return {}
+    for f in fields:
+        if re.search(r"пожелан|коммент|wish|дополн|доп\.", f["key"] + " " + f["label"], re.I):
+            if not services.field_filled(details.get(f["key"])) and f["key"] not in extracted:
+                return {f["key"]: "нет"}
+    return {}
+
+
 _ALL_PHOTOS = re.compile(r"(все|всё)\s+фото|фото\w*\s+(все|всё)|больше\s+(фото\w*\s+)?(нет|не\s+будет)|"
                          r"это\s+(все|всё)|только\s+(эт|одн)|других\s+(фото\w*\s+)?нет", re.I)
 _YES = re.compile(r"(^|\W)(да|все|всё|ага|угу|верно|именно|да,)(\W|$)", re.I)
@@ -369,6 +439,9 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
 
     bot = cfg["bot"]
     kw = _keyword_hit([m.text for m in new_msgs], bot.get("handoff_keywords", []))
+    if not kw:
+        hit = _CANCEL.search(" ".join(m.text or "" for m in new_msgs))
+        kw = hit.group(0) if hit else None
     if kw:
         chat.processed_upto_id = upto
         handoff(db, cfg, chat, f"клиент написал «{kw}»")
@@ -396,12 +469,17 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         services.add_note(db, chat, "Бот не записал (клиент этого не говорил): " + "; ".join(dropped))
     if not decision.extracted:
         decision.extracted = _discretion_fallback(chat, new_msgs, bot.get("fields", []), order.details or {})
+    decision.extracted.update(_no_wishes_fallback(new_msgs, bot.get("fields", []), order.details or {},
+                                                  decision.extracted))
     if decision.extracted:
         details = dict(order.details or {})
         details.update(decision.extracted)
         order.details = details
     if decision.photos_done and not _confirms_all_photos(chat, new_msgs):
         decision.photos_done = None  # модель решила за клиента — ждём явного подтверждения
+    if decision.photos_done is False and not _MORE_PHOTOS.search(" ".join(m.text or "" for m in new_msgs)):
+        decision.photos_done = None  # «ещё не все фото» клиент не говорил
+    decision.layout_approval = _approval_from_text(chat, new_msgs, decision.layout_approval)
     if decision.photos_done is not None and services.photos_count(order) > 0:
         order.photos_done = decision.photos_done
     if awaiting_layout:
