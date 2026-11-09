@@ -7,3 +7,4 @@ itsdangerous>=2.2
 python-multipart>=0.0.9
 python-dotenv>=1.0
 tzdata
+pillow>=10.4

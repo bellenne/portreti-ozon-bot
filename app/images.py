@@ -80,6 +80,35 @@ def size_for_order(order: Order, cfg: dict) -> tuple[float, float]:
     return parse_size(im.get("default_size", "")) or (30.0, 40.0)
 
 
+def photo_orientation(path) -> str | None:
+    """landscape / portrait / square с учётом EXIF-поворота (телефоны часто пишут кадр «лёжа»)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+            if im.getexif().get(0x0112) in (5, 6, 7, 8):  # поворот на 90° — меняем стороны
+                w, h = h, w
+    except Exception:  # noqa: BLE001 — HEIC без плагина, битый файл и т.п.
+        return None
+    if abs(w - h) <= 0.03 * max(w, h):
+        return "square"
+    return "landscape" if w > h else "portrait"
+
+
+def oriented_size(order: Order, cfg: dict, photos: list | None = None) -> tuple[float, float, str]:
+    """Размер холста из артикула, повёрнутый под фото клиента: горизонтальное фото — горизонтальный холст.
+
+    Возвращает (ширина, высота, ориентация фото или "").
+    """
+    w, h = size_for_order(order, cfg)
+    photos = usable_photos(order) if photos is None else photos
+    path = services.attachment_path(photos[0]) if photos else None
+    ori = photo_orientation(path) if path else None
+    if (ori == "landscape" and w < h) or (ori == "portrait" and w > h):
+        w, h = h, w
+    return w, h, ori or ""
+
+
 PROMPT_LIMIT = 4000  # ограничение воркера на длину инструкции
 
 
@@ -114,10 +143,15 @@ def build_correction_prompt(cfg: dict, correction: str) -> str:
     return _fill(template, {"correction": correction.strip()})
 
 
-def build_prompt(order: Order, cfg: dict) -> str:
+def build_prompt(order: Order, cfg: dict, wishes: str | None = None) -> str:
+    """Промпт создания. wishes — пожелания, введённые менеджером вручную (иначе — из анкеты)."""
     template = cfg["images"].get("prompt_template") or "{details}"
     if "{background}" in template:
-        return _fill(template, {"background": wish_text(order, cfg), "product": order.product_name or ""})
+        text = wish_text(order, cfg) if wishes is None else wishes.strip()
+        return _fill(template, {"background": text, "product": order.product_name or ""})
+    if wishes is not None:  # старый шаблон без {background}
+        return _fill(template, {"details": wishes.strip() or "- без особых пожеланий",
+                                "product": order.product_name or "портрет по фото", "notes": ""})
     lines = []
     for f in cfg["bot"].get("fields", []):
         v = (order.details or {}).get(f["key"])
@@ -173,7 +207,7 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     photos = usable_photos(order)
     if not photos:
         raise ImageJobError("Нет фото клиента в формате JPG/PNG/WEBP")
-    w, h = size_for_order(order, cfg)
+    w, h, orientation = oriented_size(order, cfg, photos)
     job = ImageJob(
         order_id=order.id,
         worker_id=str(uuid.uuid4()),
@@ -195,8 +229,9 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     db.add(job)
     order.status = "generating"
     db.flush()
+    turned = {"landscape": ", фото горизонтальное", "portrait": ", фото вертикальное"}.get(orientation, "")
     note_order(db, order, f"🎨 Задание #{job.id} на макет поставлено в очередь воркера "
-                          f"({job.width_cm:g}×{job.height_cm:g} см, фото: {len(photos)})")
+                          f"({job.width_cm:g}×{job.height_cm:g} см{turned}, фото: {len(photos)})")
     db.commit()
     return job
 

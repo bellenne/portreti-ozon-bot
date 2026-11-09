@@ -46,9 +46,10 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     order = _get_order(db, order_id)
     cfg = get_settings(db)
     other_files = [a for a in order.attachments if not a.is_client_photo]
-    w, h = images.size_for_order(order, cfg)
+    w, h, orientation = images.oriented_size(order, cfg)
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
-                  other_files=other_files, default_prompt=images.build_prompt(order, cfg), default_w=w, default_h=h,
+                  other_files=other_files, default_wishes=images.wish_text(order, cfg), default_w=w, default_h=h,
+                  photo_orientation=orientation,
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
                   correction_base=images.correction_base(order), corrections_used=images.corrections_used(order),
@@ -154,13 +155,14 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
     order = _get_order(db, order_id)
     cfg = get_settings(db)
     form = await request.form()
-    w, h = images.size_for_order(order, cfg)
+    w, h, _ = images.oriented_size(order, cfg)
     width, height = _float(form.get("width_cm"), w), _float(form.get("height_cm"), h)
     model = str(form.get("model", ""))
     try:
         if not (1 <= width <= 300 and 1 <= height <= 300):
             raise images.ImageJobError("Размер должен быть от 1 до 300 см")
-        job = images.create_job(db, order, cfg, user, prompt=str(form.get("prompt", "")),
+        job = images.create_job(db, order, cfg, user,
+                                prompt=images.build_prompt(order, cfg, wishes=str(form.get("wishes", ""))),
                                 width_cm=width, height_cm=height,
                                 model=model if model in IMAGE_MODELS else None,
                                 prompt_mode="vision" if form.get("prompt_mode") == "vision" else "direct",

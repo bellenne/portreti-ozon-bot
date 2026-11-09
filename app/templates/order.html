@@ -157,9 +157,10 @@
         {% if image_problems %}<p class="flash warn small">Воркер не настроен: {{ image_problems|join('; ') }}. {% if user.is_admin %}<a href="/settings?tab=images">Настройки</a>{% endif %}</p>{% endif %}
         <form method="post" action="/orders/{{ order.id }}/image-job" class="form">
           <p class="small muted">Фото для воркера: {{ usable_photos }}{% if order.client_photos|length > usable_photos %} из {{ order.client_photos|length }} (берутся JPG/PNG/WEBP, не больше 8){% endif %}</p>
-          <label>Инструкция <textarea name="prompt" rows="7">{{ default_prompt }}</textarea></label>
+          <label>Пожелания клиента — встраиваются в промпт нейросети. Пусто или «как на фото» — фото остаётся без изменений, только подгоняется под размер.
+            <textarea name="wishes" rows="3" placeholder="Например: Фон: замените на летний парк. Убрать блеск с лица.">{{ default_wishes }}</textarea></label>
           <div class="row">
-            <label>Ширина, см <input name="width_cm" value="{{ default_w }}"></label>
+            <label>Ширина, см{% if photo_orientation in ['landscape', 'portrait'] %} <span class="muted small">({{ 'фото горизонтальное' if photo_orientation == 'landscape' else 'фото вертикальное' }})</span>{% endif %} <input name="width_cm" value="{{ default_w }}"></label>
             <label>Высота, см <input name="height_cm" value="{{ default_h }}"></label>
             <label>Модель <select name="model">{% for k, v in image_models.items() %}<option value="{{ k }}" {{ 'selected' if cfg.images.model == k }}>{{ v }}</option>{% endfor %}</select></label>
             <label>Промпт <select name="prompt_mode"><option value="direct" {{ 'selected' if cfg.images.prompt_mode == 'direct' }}>прямой</option><option value="vision" {{ 'selected' if cfg.images.prompt_mode == 'vision' }}>vision</option></select></label>
