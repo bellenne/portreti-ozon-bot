@@ -26,7 +26,7 @@
   <section class="chat-view">
     <header class="chat-head">
       <div>
-        <h2>{% if chat.is_test %}🧪 Тестовый чат {{ chat.id }}{% else %}Чат Ozon {{ chat.ozon_chat_id[:13] }}…{% endif %}</h2>
+        <h2>{% if chat.is_test %}🧪 Тестовый чат {{ chat.id }}{% elif chat.order and chat.order.posting_number %}<span title="ID чата Ozon: {{ chat.ozon_chat_id }}">Отправление {{ chat.order.posting_number }}</span>{% else %}<span title="ID чата Ozon: {{ chat.ozon_chat_id }}">Чат Ozon · отправление не привязано</span>{% endif %}</h2>
         <div class="muted small">
           Режим: <span class="badge mode-{{ chat.mode }}" id="mode-badge">{{ chat.mode_label }}</span>
           {% if chat.handoff_reason %} · {{ chat.handoff_reason }}{% endif %}
