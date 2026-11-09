@@ -41,6 +41,8 @@ _APPROVAL_TOPIC = re.compile(r"макет|согласов|эскиз|печат
 # отмена, возврат, жалоба — всегда к менеджеру
 _CANCEL = re.compile(r"отмен|возврат|верн\w*\s+(мне\s+)?(деньг|средств|оплат)|жалоб|претензи|обман|мошен", re.I)
 # ссылки (кроме файлов Ozon) бот открыть не может
+# файл-документ в чате Ozon: «[IMG_123.jpg (418.392KB)]()» — картинкой не открывается
+_DOC_FILE = re.compile(r"\[[^\]]+\.(jpe?g|png|heic|webp|pdf)\s*\([^)]*[kmgкмг]b\)\]\(\s*\)", re.I)
 _LINK = re.compile(r"https?://(?![^\s)]*ozon\.ru)[^\s)\]]+", re.I)
 _WORD = re.compile(r"[a-zа-яё0-9]+", re.I)
 
@@ -287,6 +289,8 @@ def build_transcript(messages: list[Message], limit: int) -> str:
             parts.append(text[:1000])
             if m.author == "customer" and _LINK.search(text):
                 parts.append("[это ссылка, а не фото — открыть её мы не можем]")
+            if m.author == "customer" and _DOC_FILE.search(text) and not photos:
+                parts.append("[клиент прислал файл-документ, он не открывается — нужно прислать как обычное фото]")
         if parts:
             lines.append(f"{who}: {' '.join(parts)}")
     return "\n".join(lines)
@@ -330,12 +334,19 @@ def handoff(db: Session, cfg: dict, chat: Chat, reason: str, notify_client: bool
 
 
 def _discretion_fallback(chat: Chat, new_msgs: list[Message], fields: list[dict], details: dict) -> dict:
-    """«На ваше усмотрение»: модель иногда подтверждает это в ответе, но не заполняет поле — заполняем сами.
+    """«На ваше усмотрение» / «фон оставьте»: модель иногда подтверждает это в ответе, но не заполняет поле.
 
     Поле берём из слов клиента («фон на ваше усмотрение») или из последнего заданного ему вопроса.
+    «Оставить как есть» применяем только к полю, названному клиентом (иначе «оставьте морщины» стало бы фоном).
     """
     text = " ".join(m.text or "" for m in new_msgs)
     if not _DISCRETION_RE.search(text):
+        if _AS_IS_SAID.search(text):
+            said = _stems(text)
+            for f in fields:
+                if not services.field_filled(details.get(f["key"])) and _stems(f["label"]) & said \
+                        and re.search(r"фон", f["label"], re.I):
+                    return {f["key"]: "как на фото"}
         return {}
     empty = [f for f in fields if not services.field_filled(details.get(f["key"]))]
     said = _stems(text)
