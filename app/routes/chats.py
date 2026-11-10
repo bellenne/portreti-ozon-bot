@@ -18,7 +18,10 @@ from ..web import flash, render, templates
 router = APIRouter(prefix="/chats")
 
 FILTERS = {"all": "Портреты", "attention": "Требуют внимания", "bot": "Ведёт бот", "manager": "У менеджера",
-           "unlinked": "Без отправления", "other": "Прочие", "test": "Тестовые"}
+           "unlinked": "Без отправления", "other": "Прочие", "finished": "Завершённые", "test": "Тестовые"}
+# заказ завершён: у нас «Готово»/«Отменён» или Ozon уже доставил / отменил
+FINISHED = Order.status.in_(["done", "cancelled"]) | Order.ozon_status.in_(
+    ["delivered", "cancelled", "not_accepted", "client_arbitration", "arbitration"])
 BUYER = Chat.chat_type.ilike("%buyer%")
 
 
@@ -33,8 +36,11 @@ def _chat_query(db: Session, f: str, q: str):
         query = query.filter(Chat.source == "ozon", ~portrait, (Chat.product_kind == "other") | ~BUYER)
     elif f == "unlinked":
         query = query.filter(Chat.source == "ozon", ~portrait, Chat.product_kind != "other", BUYER)
+    elif f == "finished":
+        query = query.filter(portrait, FINISHED)
     elif not q:  # поиск ищет по всем чатам
-        query = query.filter(portrait)
+        # готовые и отменённые скрываем, но если клиент написал и нужен ответ — показываем
+        query = query.filter(portrait, ~FINISHED | Chat.needs_attention.is_(True))
     if f == "attention":
         query = query.filter(Chat.needs_attention.is_(True))
     elif f in ("bot", "manager"):
