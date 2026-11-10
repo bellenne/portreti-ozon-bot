@@ -52,13 +52,13 @@ def due(chat: Chat, cfg: dict) -> bool:
         return False
     if not (chat.is_test or b.get("enabled")) or (order.ozon_status or "") not in ACTIVE_OZON:
         return False
-    if chat.reminders_sent >= int(b.get("reminder_max", 2) or 0):
+    if chat.reminders_sent >= int(b.get("reminder_max", 3) or 0):
         return False
     talk = [m for m in chat.messages if m.author != "system"]
     if not talk or talk[-1].author == "customer":
         return False  # клиент написал последним — это работа бота, а не напоминание
     since = max(talk[-1].created_at, chat.last_reminder_at or talk[-1].created_at)
-    return utcnow() - since >= timedelta(hours=float(b.get("reminder_after_hours", 24) or 24))
+    return utcnow() - since >= timedelta(hours=float(b.get("reminder_after_hours", 3) or 3))
 
 
 def remind(db, cfg: dict, chat: Chat) -> bool:
@@ -72,9 +72,9 @@ def remind(db, cfg: dict, chat: Chat) -> bool:
     services.send_text(db, cfg, chat, text, "bot")
     chat.reminders_sent += 1
     chat.last_reminder_at = utcnow()
-    services.add_note(db, chat, f"⏰ Напоминание {chat.reminders_sent} из {int(b.get('reminder_max', 2))}: "
+    services.add_note(db, chat, f"⏰ Напоминание {chat.reminders_sent} из {int(b.get('reminder_max', 3))}: "
                                 "клиент не отвечает")
-    if chat.reminders_sent >= int(b.get("reminder_max", 2) or 0):
+    if chat.reminders_sent >= int(b.get("reminder_max", 3) or 0):
         chat.needs_attention = True
         chat.handoff_reason = "клиент не отвечает на напоминания"
     db.commit()
