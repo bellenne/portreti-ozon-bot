@@ -187,7 +187,7 @@ class OzonClient:
     def cancel_reasons(self, posting_number: str) -> list[dict]:
         """Причины, по которым продавец может отменить это FBS-отправление: [{id, title}]."""
         data = self._post("/v1/posting/fbs/cancel-reason", {"related_posting_numbers": [posting_number]})
-        for item in data.get("result") or []:
+        for item in data.get("result") or data.get("Result") or []:  # Ozon отвечает ключом «Result»
             if str(item.get("posting_number")) == posting_number:
                 return [{"id": int(r["id"]), "title": r.get("title") or str(r["id"])}
                         for r in item.get("reasons") or [] if r.get("id") is not None]
