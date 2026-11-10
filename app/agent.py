@@ -519,6 +519,10 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         handoff(db, cfg, chat, f"ошибка ИИ: {e}"[:500])
         return
 
+    # здороваемся только первым сообщением магазина (и в шаблонах приветствия/напоминаний)
+    if decision.reply and any(m.is_outgoing for m in chat.messages):
+        decision.reply = strip_greeting(decision.reply)
+
     # применяем извлечённые данные (только подтверждённые словами клиента)
     customer_texts = [m.text for m in chat.messages if m.author == "customer" and m.text][-12:]
     decision.extracted, dropped = clean_extracted(decision.extracted, bot.get("fields", []), customer_texts)
@@ -628,6 +632,21 @@ def proportion_notice(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
                                 "предупредили, что края будут дорисованы")
     order.proportion_notice = info["key"]
     db.commit()
+
+
+_GREETING = re.compile(
+    r"^\s*(здравствуйте|здраствуйте|здравствуй|добрый\s+(день|вечер)|доброе\s+утро|доброй\s+ночи|"
+    r"доброго\s+(дня|времени\s+суток)|приветствую(\s+вас)?|привет)(?![а-яёa-z])"
+    # «, Анна!» — имя только с заглавной и перед знаком препинания (не «, спасибо за фото»)
+    r"(?-i:\s*,?\s*[А-ЯЁA-Z][а-яёa-z]+(?=\s*[!.,]))?\s*[!.,)]*\s*", re.I)
+
+
+def strip_greeting(text: str) -> str:
+    """Убирает «Здравствуйте!» / «Добрый день, Анна!» в начале ответа модели (переписка уже идёт)."""
+    rest = _GREETING.sub("", text or "", count=1)
+    if rest == text or not rest.strip():
+        return text
+    return rest[0].upper() + rest[1:]
 
 
 def _bot_active(cfg: dict, chat: Chat) -> bool:
