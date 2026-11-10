@@ -45,7 +45,7 @@
       <tr><td>Опрос чатов</td><td>{{ worker.last_chats_sync|dt('%d.%m %H:%M:%S') }}</td></tr>
       <tr><td>Синхр. заказов</td><td>{{ worker.last_orders_sync|dt('%d.%m %H:%M:%S') }}</td></tr>
       <tr><td>Бот</td><td>{{ worker.last_bot_run|dt('%d.%m %H:%M:%S') }}</td></tr>
-      <tr><td>Воркер изображений</td><td>{% if not cfg.images.enabled %}выключен{% elif image_worker.at %}{{ image_worker.at|dt('%d.%m %H:%M:%S') }} · {{ image_worker.provider or '—' }}{% else %}ещё не подключался{% endif %}{% if image_queue %} · в очереди: {{ image_queue }}{% endif %}</td></tr>
+      <tr><td>Воркер изображений</td><td>{% if not cfg.images.enabled %}выключен{% elif image_worker.at %}{{ image_worker.at|dt('%d.%m %H:%M:%S') }} · {{ image_worker.provider or '—' }} · <span class="muted small" title="ID установки воркера (X-Folio-Worker-Id)">{{ image_worker.worker_id }}</span>{% else %}ещё не подключался{% endif %}{% if image_queue %} · в очереди: {{ image_queue }}{% endif %}</td></tr>
       {% if worker.last_error %}<tr><td>Последняя ошибка</td><td class="err">{{ worker.last_error_at|dt('%d.%m %H:%M:%S') }} — {{ worker.last_error }}</td></tr>{% endif %}
     </table>
   </section>

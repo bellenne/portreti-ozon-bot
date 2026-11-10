@@ -349,6 +349,8 @@ class ImageJob(Base):
     input_attachment_ids: Mapped[list] = mapped_column(JSON, default=list)
     # create — макет по фото клиента; correction — доработка превью задания base_job_id по правкам клиента
     kind: Mapped[str] = mapped_column(String(16), default="create")
+    # номер задания у воркера, если он не совпадает с нашим id (задания, перенесённые из старого бота)
+    wire_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     base_job_id: Mapped[int | None] = mapped_column(ForeignKey("image_jobs.id"), nullable=True)
     correction: Mapped[str] = mapped_column(Text, default="")
     # что именно подставлено в промпт вместо пожеланий/правок (после обработки ИИ) и как получено
@@ -369,6 +371,11 @@ class ImageJob(Base):
     order: Mapped[Order] = relationship(back_populates="image_jobs")
     placements: Mapped[list["Placement"]] = relationship(back_populates="job", order_by="Placement.id")
     base_job: Mapped["ImageJob | None"] = relationship(remote_side="ImageJob.id")
+
+    @property
+    def worker_number(self) -> int:
+        """Номер, под которым задание знает воркер (поле id в заданиях и URL отчётов)."""
+        return self.wire_id or self.id
 
     @property
     def is_correction(self) -> bool:

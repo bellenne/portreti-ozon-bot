@@ -156,7 +156,7 @@ def run(folder: Path, apply: bool) -> None:
                     continue
                 src = media / (j["preview_media_id"] or "-")
                 job = ImageJob(
-                    order_id=order.id, worker_id=j["worker_id"], status="completed", kind="create",
+                    order_id=order.id, worker_id=j["worker_id"], wire_id=j["id"], status="completed", kind="create",
                     prompt=(j["prompt"] or "")[:4000], model=j["model"] or "", prompt_mode=j["prompt_mode"] or "direct",
                     width_cm=float(j["width_cm"] or 30), height_cm=float(j["height_cm"] or 40),
                     skip_generation=bool(j["skip_generation"]), offer_label=order.offer_id or "",

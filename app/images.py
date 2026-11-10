@@ -364,7 +364,7 @@ def job_payload(job: ImageJob, cfg: dict) -> dict:
     base = cfg["images"]["public_base_url"].rstrip("/")
     return {
         "action": "generate",
-        "id": job.id,
+        "id": job.worker_number,
         "worker_id": job.worker_id,
         "prompt": job.prompt,
         "model": job.model,
@@ -383,7 +383,7 @@ def placement_payload(p: Placement) -> dict:
     job = p.job
     return {
         "action": "place_print_files",
-        "id": job.id,
+        "id": job.worker_number,
         "worker_id": job.worker_id,
         "worker_instance_id": p.worker_instance_id,
         "layout_version": p.layout_version,
@@ -445,8 +445,9 @@ ORDER_OF = ["pending", "claimed", "queued", "generating", "composing", "complete
 
 def handle_status(db: Session, cfg: dict, job_id: int, worker_installation: str, worker_id: str, status: str,
                   print_file: str, error: str, preview: bytes | None) -> None:
-    job = db.get(ImageJob, job_id)
-    if not job or job.worker_id != worker_id or job.status == "cancelled":
+    # задание ищем по UUID воркера: номер в URL у перенесённых заданий — старый
+    job = db.query(ImageJob).filter(ImageJob.worker_id == worker_id).first() if worker_id else None
+    if not job or job.worker_number != job_id or job.status == "cancelled":
         raise WorkerReportError(404, "image_worker_job_unknown")
     if job.claimed_by and job.claimed_by != worker_installation:
         raise WorkerReportError(409, "image_worker_result_conflict")
@@ -653,7 +654,7 @@ def retry_placement(db: Session, placement: Placement) -> None:
 
 def handle_placement_report(db: Session, job_id: int, worker_installation: str, payload: dict) -> str:
     placement = db.query(Placement).filter(Placement.operation_id == str(payload.get("operation_id"))).first()
-    if (not placement or placement.job_id != job_id or placement.worker_instance_id != worker_installation
+    if (not placement or placement.job.worker_number != job_id or placement.worker_instance_id != worker_installation
             or payload.get("layout_version") != placement.layout_version):
         raise WorkerReportError(404, "placement_operation_unknown")
     if payload.get("claim_token") != placement.claim_token or placement.status != "pending":
