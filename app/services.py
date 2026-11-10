@@ -69,7 +69,7 @@ def multi_reason(db: Session, order: Order | None) -> str:
     others = db.query(Order).filter(Order.shared_chat_posting == order.posting_number).all()
     if order.shared_chat_posting:
         others.append(db.query(Order).filter_by(posting_number=order.shared_chat_posting).first())
-    others = [o for o in others if o and o.id != order.id]
+    others = [o for o in others if o and o.id != order.id and not order_finished(o)]
     if others:
         parts.append("у покупателя ещё " + ", ".join(f"{o.posting_number} ({o.quantity or 1} шт)" for o in others))
     return "; ".join(parts)
@@ -83,6 +83,29 @@ def order_chats(db: Session, order: Order) -> list[Chat]:
         other = db.query(Order).filter_by(posting_number=order.shared_chat_posting).first()
         return list(other.chats) if other else []
     return []
+
+
+def order_finished(order: Order | None) -> bool:
+    """Заказ закончен: у нас «Готово»/«Отменён» или Ozon уже отменил / доставил."""
+    return bool(order) and (order.status in ("done", "cancelled")
+                            or order.ozon_status in ("cancelled", "delivered", "not_accepted"))
+
+
+def move_chat_to_order(db: Session, chat: Chat, new: Order, cfg: dict) -> None:
+    """Перенести общий чат покупателя на его новый заказ (старый закончен). Фото и макеты старого заказа остаются
+    у него; старую переписку бот не разбирает; если картина одна — чат снова ведёт бот."""
+    old = chat.order
+    chat.order = new
+    new.shared_chat_posting = ""
+    if old is not None and old.posting_number:
+        old.shared_chat_posting = new.posting_number  # из старого заказа можно перейти в чат
+    chat.processed_upto_id = max((m.id for m in chat.messages), default=0)
+    add_note(db, chat, f"🔁 Чат перенесён на новый заказ {new.posting_number}: прежний заказ "
+                       f"{old.posting_number if old else '—'} {'отменён' if old and old.status == 'cancelled' else 'завершён'}")
+    if chat.handoff_reason.startswith("несколько картин") and not (
+            cfg["bot"].get("multi_to_manager", True) and multi_reason(db, new)):
+        chat.mode, chat.needs_attention, chat.handoff_reason = "bot", True, "чат перенесён на новый заказ"
+    db.flush()
 
 
 def flag_multi(db: Session, chat: Chat, reason: str) -> None:

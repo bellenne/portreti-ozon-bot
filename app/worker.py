@@ -324,6 +324,12 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
         return 0
     started = 0
     with SessionLocal() as db:
+        for waiting in (db.query(Order).filter(Order.ozon_status.in_(ACTIVE_POSTING), ~Order.chats.any(),
+                                               Order.shared_chat_posting != "").all()):
+            owner = db.query(Order).filter_by(posting_number=waiting.shared_chat_posting).first()
+            if owner and owner.chats and services.order_finished(owner) and not services.order_finished(waiting):
+                services.move_chat_to_order(db, owner.chats[0], waiting, cfg)
+                db.commit()
         orders = (db.query(Order).filter(Order.posting_number.isnot(None), Order.ozon_status.in_(ACTIVE_POSTING),
                                          ~Order.chats.any(), Order.shared_chat_posting == "")
                   .order_by(Order.id.desc()).limit(limit).all())
@@ -339,6 +345,12 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
             if not chat_id:
                 continue
             chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first()
+            if (chat and chat.order and chat.order.posting_number and chat.order_id != order.id
+                    and services.order_finished(chat.order)):
+                services.move_chat_to_order(db, chat, order, cfg)  # прежний заказ закончен — чат нужен новому
+                db.commit()
+                started += 1
+                continue
             if chat and chat.order and chat.order.posting_number and chat.order_id != order.id:
                 # у покупателя один чат на несколько заказов: запоминаем связь, ведёт менеджер
                 order.shared_chat_posting = chat.order.posting_number
