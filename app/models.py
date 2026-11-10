@@ -372,10 +372,14 @@ class ImageJob(Base):
     placements: Mapped[list["Placement"]] = relationship(back_populates="job", order_by="Placement.id")
     base_job: Mapped["ImageJob | None"] = relationship(remote_side="ImageJob.id")
 
+    # Воркер хранит номер задания как уникальный, а в его базе уже есть номера старого бота (1…~200),
+    # поэтому новые задания идут со сдвигом и с ними не пересекаются.
+    WIRE_OFFSET = 1_000_000
+
     @property
     def worker_number(self) -> int:
         """Номер, под которым задание знает воркер (поле id в заданиях и URL отчётов)."""
-        return self.wire_id or self.id
+        return self.wire_id or (self.id + self.WIRE_OFFSET)
 
     @property
     def is_correction(self) -> bool:
