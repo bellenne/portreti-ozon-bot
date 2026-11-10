@@ -202,13 +202,9 @@
   <label>Ответ клиенту после согласования<textarea name="approved_message" rows="2">{{ im.approved_message }}</textarea></label>
 
   <h3>Печатные файлы</h3>
-  <div class="row">
-    <label>Имя файла (<code>{posting}</code>, <code>{order}</code>, <code>{offer}</code>, <code>{job}</code>, <code>{n}</code> — номер экземпляра)
-      <input name="filename_template" value="{{ im.filename_template }}"></label>
-    <label>Формат
-      <select name="print_ext">{% for e in ['.jpg', '.png', '.tif'] %}<option {{ 'selected' if im.print_ext == e }}>{{ e }}</option>{% endfor %}</select></label>
-  </div>
-  <p class="muted small">Количество файлов = количество товара в отправлении. Файлы кладутся в производственную папку, выбранную в приложении воркера.</p>
+  <p class="muted small">Имена файлов задаёт <b>MES</b>: при отправке в печать бот создаёт заказ в MES, получает от неё имя на каждый экземпляр и передаёт его воркеру. Воркер кладёт файлы в производственную папку, выбранную в его приложении. Без MES в печать не отправляется.</p>
+  <label>Формат печатного файла (расширение, которое MES подставит в имена)
+    <select name="print_ext">{% for e in ['.jpg', '.png', '.tif'] %}<option {{ 'selected' if im.print_ext == e }}>{{ e }}</option>{% endfor %}</select></label>
   <div class="actions"><button class="btn primary">Сохранить</button></div>
 </form>
 

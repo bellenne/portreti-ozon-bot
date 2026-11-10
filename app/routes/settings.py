@@ -202,7 +202,6 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "auto_print_on_timeout": b("auto_print_on_timeout"),
             "timeout_message": g("timeout_message"),
             "approved_message": g("approved_message"),
-            "filename_template": g("filename_template") or "{posting}_{job}_{n}",
             "print_ext": g("print_ext") if g("print_ext") in (".jpg", ".png", ".tif") else ".jpg",
         }
         if form.get("regenerate_key") == "1":

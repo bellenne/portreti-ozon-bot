@@ -25,7 +25,6 @@ log = logging.getLogger(__name__)
 
 POLL_PATH = "/folio/image-worker/next"
 SIZE_RE = re.compile(r"(\d{2,3}(?:[.,]\d)?)\s*[xхX×*]\s*(\d{2,3}(?:[.,]\d)?)")
-FORBIDDEN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\s]+')
 
 # Последнее обращение воркера (для страницы обзора и настроек)
 WORKER_SEEN: dict = {"at": None, "worker_id": "", "provider": "", "models": "", "planner": ""}
@@ -579,26 +578,6 @@ def process_approval_timeouts(cfg: dict) -> int:
     return done
 
 
-def make_files(job: ImageJob, cfg: dict) -> list[dict]:
-    order = job.order
-    im = cfg["images"]
-    ext = im.get("print_ext") or ".jpg"
-    if ext.lower() not in (".jpg", ".jpeg", ".png", ".tif", ".tiff"):
-        ext = ".jpg"
-    files = []
-    for n in range(1, max(1, order.quantity) + 1):
-        stem = (im.get("filename_template") or "{posting}_{job}_{n}")
-        stem = (stem.replace("{posting}", order.posting_number or f"order{order.id}")
-                    .replace("{order}", order.order_number or "")
-                    .replace("{offer}", order.offer_id or "")
-                    .replace("{job}", str(job.id)).replace("{n}", str(n)))
-        stem = FORBIDDEN_NAME.sub("_", stem).strip("._") or f"job{job.id}_{n}"
-        stem = stem[:200]
-        files.append({"serial": n, "instance_code": f"copy-{n}", "layout_key": stem,
-                      "filename": stem + ext, "status": "pending"})
-    return files
-
-
 def printing_job(order: Order) -> ImageJob | None:
     """Вариант, который уже отправлен в печать (размещается или размещён)."""
     for j in order.image_jobs:
@@ -638,24 +617,19 @@ def approve_and_place(db: Session, cfg: dict, job: ImageJob, user: User | None, 
     if any(p.status == "finished" for p in job.placements):
         raise ImageJobError("Файлы уже размещены")
     order = job.order
+    # Имена печатных файлов выдаёт только MES: без заказа в MES печатать нечего
+    if order.is_test:
+        raise ImageJobError("Тестовый заказ в печать не отправляется: по нему не создаётся заказ в MES")
+    if not cfg.get("mes", {}).get("enabled"):
+        raise ImageJobError("Отправка в печать идёт через MES (она выдаёт имена файлов) — включите MES в настройках")
     placement = Placement(job_id=job.id, operation_id=str(uuid.uuid4()), claim_token=str(uuid.uuid4()),
                           layout_version=f"job-{job.id}", worker_instance_id=job.claimed_by)
-    use_mes = cfg.get("mes", {}).get("enabled") and not order.is_test
-    if use_mes:
-        # Имена файлов выдаст MES; пока заказ не создан, воркер это размещение не получает
-        try:
-            mes.start(db, cfg, placement, job)
-        except mes.MesError as e:
-            raise ImageJobError(f"Нельзя создать заказ в MES: {e}") from e
-        placement.files, placement.pending_serials = [], []
-        what = "создаём заказ в MES"
-    else:
-        files = make_files(job, cfg)
-        placement.files, placement.pending_serials = files, [f["serial"] for f in files]
-        placement.status = "pending"
-        what = f"файлов в печать: {len(files)}"
-        if cfg.get("mes", {}).get("enabled") and order.is_test:
-            what += " (тестовый заказ — в MES не отправляется)"
+    try:
+        mes.start(db, cfg, placement, job)  # пока заказ в MES не создан, воркер это размещение не получает
+    except mes.MesError as e:
+        raise ImageJobError(f"Нельзя создать заказ в MES: {e}") from e
+    placement.files, placement.pending_serials = [], []
+    what = "создаём заказ в MES, имена файлов выдаст MES"
     db.add(placement)
     order.status = "approved"
     order.approved_job_id = job.id

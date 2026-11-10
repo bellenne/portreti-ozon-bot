@@ -151,7 +151,6 @@ DEFAULTS: dict[str, dict] = {
         "auto_print_on_timeout": True,  # без ответа клиента к сроку — в печать
         "timeout_message": "Время на согласование макета истекло — отправили ваш портрет в печать. Спасибо за заказ!",
         "approved_message": "Спасибо! Макет согласован, передаём портрет в печать.",
-        "filename_template": "{posting}_{job}_{n}",
         "print_ext": ".jpg",
     },
     "mes": {
