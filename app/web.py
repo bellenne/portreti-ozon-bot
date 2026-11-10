@@ -56,7 +56,16 @@ def _legacy(chat) -> bool:
     return legacy_chat(chat, _cfg())
 
 
+def _static_v(name: str) -> str:
+    """Версия статического файла по времени изменения — браузер не держит старый CSS/JS после обновления."""
+    try:
+        return str(int((Path(__file__).parent / "static" / name).stat().st_mtime))
+    except OSError:
+        return "1"
+
+
 templates.env.globals.update(ORDER_STATUSES=ORDER_STATUSES, CHAT_MODES=CHAT_MODES, ROLES=ROLES, dry_run=_dry_run,
+                             static_v=_static_v,
                              legacy=_legacy)
 
 
