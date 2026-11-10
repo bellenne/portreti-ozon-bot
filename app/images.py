@@ -119,6 +119,16 @@ def oriented_size(order: Order, cfg: dict, photos: list | None = None) -> tuple[
     return w, h, ori or ""
 
 
+def _photo_shape(ori: str, photo_ratio: float, canvas_ratio: float) -> str:
+    """Как назвать фото клиенту: если ориентация та же, что у картины, — сравниваем «вытянутость»."""
+    canvas_ori = "portrait" if canvas_ratio < 1 else "landscape" if canvas_ratio > 1 else "square"
+    if ori and ori != canvas_ori:
+        return {"square": "квадратное", "landscape": "горизонтальное", "portrait": "вертикальное"}[ori]
+    # та же ориентация: насколько фото дальше от квадрата, чем картина
+    more_elongated = abs(photo_ratio - 1) > abs(canvas_ratio - 1)
+    return "более вытянутое" if more_elongated else "ближе к квадрату"
+
+
 def proportion_mismatch(order: Order, cfg: dict) -> dict | None:
     """Фото и холст разных пропорций (квадратное фото на 30×40 и т.п.) — что и где будет дорисовано."""
     photos = usable_photos(order)
@@ -132,7 +142,7 @@ def proportion_mismatch(order: Order, cfg: dict) -> dict | None:
         return None
     return {
         "key": f"{photos[0].id}:{w:g}x{h:g}",
-        "photo": {"square": "квадратное", "landscape": "горизонтальное", "portrait": "вертикальное"}.get(ori, ""),
+        "photo": _photo_shape(ori, photo_ratio, canvas_ratio),
         "canvas": "вертикальная" if h > w else "горизонтальная" if w > h else "квадратная",
         "size": f"{w:g}×{h:g} см",
         # фото шире холста → не хватает высоты → дорисовываем сверху и снизу
