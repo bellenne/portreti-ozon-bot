@@ -31,6 +31,31 @@ def ozon_configured(cfg: dict) -> bool:
     return bool(cfg["ozon"].get("client_id") and cfg["ozon"].get("api_key"))
 
 
+# ---------- о каком товаре чат ----------
+
+def portrait_skus(db: Session, cfg: dict) -> set[str]:
+    """SKU портретов: из загруженных заказов (они уже отфильтрованы по товарам бота) и числовых строк фильтра."""
+    skus = {str(s) for (s,) in db.query(Order.sku).filter(Order.sku.isnot(None), Order.sku != "").distinct()}
+    skus |= {str(x).strip() for x in cfg["ozon"].get("product_filter", []) if str(x).strip().isdigit()}
+    return skus
+
+
+def classify_chat(chat: Chat, skus: set[str]) -> str:
+    """portrait / other / "" — по привязке к заказу и по SKU, который Ozon указывает в сообщениях."""
+    if chat.source != "ozon":
+        return chat.product_kind or ""
+    if chat.order and chat.order.posting_number:
+        chat.product_kind = "portrait"
+        return chat.product_kind
+    seen = {str(((m.raw or {}).get("context") or {}).get("sku") or "") for m in chat.messages
+            if isinstance(m.raw, dict)} - {"", "0"}
+    if seen & skus:
+        chat.product_kind = "portrait"
+    elif seen and chat.product_kind != "portrait":
+        chat.product_kind = "other"
+    return chat.product_kind or ""
+
+
 # ---------- переезд со старого бота ----------
 
 def legacy_chat(chat: Chat, cfg: dict) -> bool:

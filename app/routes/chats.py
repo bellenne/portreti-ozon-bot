@@ -17,21 +17,31 @@ from ..web import flash, render, templates
 
 router = APIRouter(prefix="/chats")
 
-FILTERS = {"all": "Все", "attention": "Требуют внимания", "bot": "Ведёт бот", "manager": "У менеджера",
-           "test": "Тестовые"}
+FILTERS = {"all": "Портреты", "attention": "Требуют внимания", "bot": "Ведёт бот", "manager": "У менеджера",
+           "unlinked": "Без отправления", "other": "Прочие", "test": "Тестовые"}
+BUYER = Chat.chat_type.ilike("%buyer%")
 
 
 def _chat_query(db: Session, f: str, q: str):
-    query = db.query(Chat)
+    """По умолчанию — только чаты о портретах: привязанные к отправлению или где Ozon указал товар-портрет.
+    Тестовые, чаты о других товарах, служебные и без отправления — отдельными фильтрами."""
+    query = db.query(Chat).outerjoin(Order, Chat.order_id == Order.id)
+    portrait = (Chat.source == "ozon") & (Order.posting_number.isnot(None) | (Chat.product_kind == "portrait"))
+    if f == "test":
+        query = query.filter(Chat.source == "test")
+    elif f == "other":
+        query = query.filter(Chat.source == "ozon", ~portrait, (Chat.product_kind == "other") | ~BUYER)
+    elif f == "unlinked":
+        query = query.filter(Chat.source == "ozon", ~portrait, Chat.product_kind != "other", BUYER)
+    elif not q:  # поиск ищет по всем чатам
+        query = query.filter(portrait)
     if f == "attention":
         query = query.filter(Chat.needs_attention.is_(True))
     elif f in ("bot", "manager"):
         query = query.filter(Chat.mode == f)
-    elif f == "test":
-        query = query.filter(Chat.source == "test")
     if q:
         like = f"%{q.strip()}%"
-        query = query.outerjoin(Order, Chat.order_id == Order.id).filter(
+        query = query.filter(
             or_(Chat.ozon_chat_id.like(like), Chat.last_message_preview.like(like),
                 Order.posting_number.like(like), Order.product_name.like(like)))
     return query.order_by(Chat.needs_attention.desc(), Chat.last_message_at.desc().nullslast(), Chat.id.desc())

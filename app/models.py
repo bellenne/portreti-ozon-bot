@@ -208,6 +208,9 @@ class Chat(Base):
     reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
     # кто ведёт чат при переезде со старого бота: "" — по дате переезда, new — новый бот, old — старый
     owner: Mapped[str] = mapped_column(String(8), default="")
+    # о каком товаре чат: portrait — портрет (привязан к заказу или Ozon указал SKU портрета), other — другой товар,
+    # "" — неизвестно (Ozon не сообщил товар, отправление не найдено)
+    product_kind: Mapped[str] = mapped_column(String(16), default="", index=True)
     last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

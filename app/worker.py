@@ -82,6 +82,7 @@ def _store_ozon_message(db, chat: Chat, m: dict, cfg: dict) -> Message | None:
         for number in [order_number] + ORDER_NO_RE.findall(m["text"] or "" if author == "customer" else ""):
             if number and services.link_chat_to_posting(db, chat, str(number)):
                 break
+    services.classify_chat(chat, services.portrait_skus(db, cfg))
     sku = str(ctx.get("sku") or "")
     flt = product_filter(cfg)
     order_ok = bool(chat.order and chat.order.posting_number)  # заказ загружен — значит прошёл фильтр
@@ -396,6 +397,12 @@ def relink_chats() -> int:
                     db.commit()
                     linked += 1
                     break
+        skus = None
+        for chat in db.query(Chat).filter(Chat.source == "ozon", Chat.product_kind != "portrait").all():
+            skus = skus if skus is not None else services.portrait_skus(db, get_settings(db))
+            before = chat.product_kind
+            if services.classify_chat(chat, skus) != before:
+                db.commit()
     if linked:
         log.info("Привязано чатов к отправлениям: %s", linked)
     return linked
