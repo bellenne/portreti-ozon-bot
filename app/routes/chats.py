@@ -25,7 +25,7 @@ FINISHED = Order.status.in_(["done", "cancelled"]) | Order.ozon_status.in_(
 BUYER = Chat.chat_type.ilike("%buyer%")
 
 
-def _chat_query(db: Session, f: str, q: str):
+def _chat_query(db: Session, f: str, q: str, hide_finished: bool = False):
     """По умолчанию — только чаты о портретах: привязанные к отправлению или где Ozon указал товар-портрет.
     Тестовые, чаты о других товарах, служебные и без отправления — отдельными фильтрами."""
     query = db.query(Chat).outerjoin(Order, Chat.order_id == Order.id)
@@ -40,7 +40,7 @@ def _chat_query(db: Session, f: str, q: str):
         query = query.filter(portrait, FINISHED)
     elif not q:  # поиск ищет по всем чатам
         # готовые и отменённые скрываем, но если клиент написал и нужен ответ — показываем
-        query = query.filter(portrait, ~FINISHED | Chat.needs_attention.is_(True))
+        query = query.filter(portrait, ~FINISHED if hide_finished else (~FINISHED | Chat.needs_attention.is_(True)))
     if f == "attention":
         query = query.filter(Chat.needs_attention.is_(True))
     elif f in ("bot", "manager"):
@@ -63,14 +63,23 @@ def _get_chat(db: Session, chat_id: int) -> Chat:
 @router.get("")
 def chats_page(request: Request, f: str = "all", q: str = "", user: User = Depends(current_user),
                db: Session = Depends(get_db)):
-    chats = _chat_query(db, f, q).limit(200).all()
+    chats = _chat_query(db, f, q, bool(request.session.get("hide_finished"))).limit(200).all()
     return render(request, "chats.html", chats=chats, chat=None, f=f, q=q, filters=FILTERS)
+
+
+@router.post("/prefs")
+async def chat_prefs(request: Request, user: User = Depends(current_user)):
+    """Галочка «скрыть все завершённые» — запоминается в сессии пользователя."""
+    form = await request.form()
+    request.session["hide_finished"] = form.get("hide_finished") == "1"
+    back = str(form.get("back") or "/chats")
+    return RedirectResponse(back if back.startswith("/chats") else "/chats", status_code=303)
 
 
 @router.get("/_list", response_class=HTMLResponse)
 def chats_list_partial(request: Request, f: str = "all", q: str = "", active: int = 0,
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
-    chats = _chat_query(db, f, q).limit(200).all()
+    chats = _chat_query(db, f, q, bool(request.session.get("hide_finished"))).limit(200).all()
     return templates.TemplateResponse(request, "_chat_list.html",
                                       {"chats": chats, "active_id": active, "f": f, "q": q})
 
@@ -99,7 +108,7 @@ def chat_page(chat_id: int, request: Request, f: str = "all", q: str = "", user:
         db.commit()
         if cfg["ozon"].get("mark_read"):
             _mark_read_async(cfg, chat)
-    chats = _chat_query(db, f, q).limit(200).all()
+    chats = _chat_query(db, f, q, bool(request.session.get("hide_finished"))).limit(200).all()
     users = db.query(User).filter(User.is_active.is_(True)).order_by(User.username).all()
     return render(request, "chats.html", chats=chats, chat=chat, f=f, q=q, filters=FILTERS, cfg=cfg,
                   missing=services.missing_items(chat.order, cfg) if chat.order else None, users=users)

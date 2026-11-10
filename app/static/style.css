@@ -217,3 +217,5 @@ details > summary::-webkit-details-marker { display: none; }
 .pick-item input:checked + img { border-color: var(--accent, #3b82f6); }
 .pick-item span { display: block; font-size: 11px; text-align: center; color: var(--muted, #888); }
 .pick-item.mgr span { color: #7a5a1e; } .pick-item.lay span { color: #2f6b3a; }
+
+.hide-done { margin: 4px 0 6px; }

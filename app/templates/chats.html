@@ -12,6 +12,10 @@
       <div class="tabs small">
         {% for key, label in filters.items() %}<a href="/chats?f={{ key }}" class="{{ 'active' if f == key }}">{{ label }}</a>{% endfor %}
       </div>
+      <form method="post" action="/chats/prefs" class="small hide-done">
+        <input type="hidden" name="back" value="{{ request.url.path }}?f={{ f }}&q={{ q|urlencode }}">
+        <label class="check"><input type="checkbox" name="hide_finished" value="1" onchange="this.form.submit()" {{ 'checked' if request.session.get('hide_finished') }}> Скрыть все готовые и отменённые (даже если клиент написал)</label>
+      </form>
       <div class="list-actions">
         <form method="post" action="/chats/test/new"><button class="btn small">🧪 Новый тестовый чат</button></form>
         <form method="post" action="/chats/sync/now"><button class="btn small">⟳ Ozon</button></form>
