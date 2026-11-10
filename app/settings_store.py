@@ -42,6 +42,7 @@ IMAGE_MODELS = {
     "seedream-4.5": "Seedream 4.5 (4K)",
     "seedream-5-0-flash": "Seedream 5.0 Flash (2K)",
     "hy-image-v3.5-preview": "HY Image 3.5 (4K)",
+    "flux-3-image-klein": "Flux 3 Image Klein (4K)",  # нужен воркер с поддержкой этой модели
 }
 
 DEFAULTS: dict[str, dict] = {
