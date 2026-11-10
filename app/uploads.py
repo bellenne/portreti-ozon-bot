@@ -135,7 +135,7 @@ def add_photos(db: Session, order: Order, items: list[tuple[str, bytes, str]], u
     db.flush()
     for name, content, mime in good:
         att = Attachment(message_id=note.id, order_id=order.id, filename=name or "", mime=mime,
-                         is_client_photo=True)
+                         is_client_photo=True, origin="manager")
         db.add(att)
         db.flush()
         services.store_attachment_bytes(att, chat, content, mime or "image/jpeg")

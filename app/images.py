@@ -103,14 +103,14 @@ def photo_orientation(path) -> str | None:
     return "landscape" if w > h else "portrait"
 
 
-def oriented_size(order: Order, cfg: dict, photos: list | None = None) -> tuple[float, float, str]:
+def oriented_size(order: Order, cfg: dict, photos: list | None = None, first_path=None) -> tuple[float, float, str]:
     """Размер холста из артикула, повёрнутый под фото клиента: горизонтальное фото — горизонтальный холст.
 
     Возвращает (ширина, высота, ориентация фото или "").
     """
     w, h = size_for_order(order, cfg)
     photos = usable_photos(order) if photos is None else photos
-    path = services.attachment_path(photos[0]) if photos else None
+    path = first_path or (services.attachment_path(photos[0]) if photos else None)
     ori = photo_orientation(path) if path else None
     want = order.orientation or ori  # просьба клиента/менеджера важнее формы фото
     if (want == "landscape" and w < h) or (want == "portrait" and w > h):
@@ -232,12 +232,36 @@ def usable_photos(order: Order) -> list:
     return result[:8]
 
 
+def ref_path(db: Session, order: Order, ref) -> Path | None:
+    """Файл изображения по ссылке: id вложения (число или «a:12») либо превью макета «j:5». Только из этого заказа."""
+    from .models import Attachment
+    ref = str(ref)
+    if ref.startswith("j:") and ref[2:].isdigit():
+        job = db.get(ImageJob, int(ref[2:]))
+        return preview_file(job) if job and job.order_id == order.id and job.status == "completed" else None
+    num = ref[2:] if ref.startswith("a:") else ref
+    if not num.isdigit():
+        return None
+    att = db.get(Attachment, int(num))
+    if not att or att.order_id != order.id or att.blocked:
+        return None
+    path = services.attachment_path(att)
+    if not path:
+        return None
+    with path.open("rb") as fh:
+        return path if _image_kind(fh.read(16)) else None
+
+
+def default_inputs(order: Order) -> list[str]:
+    return [f"a:{a.id}" for a in usable_photos(order)]
+
+
 # ---------- задания ----------
 
 def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *, prompt: str | None = None,
                width_cm: float | None = None, height_cm: float | None = None, model: str | None = None,
                prompt_mode: str | None = None, skip_generation: bool = False,
-               instruction: tuple[str, str] | None = None) -> ImageJob:
+               instruction: tuple[str, str] | None = None, inputs: list[str] | None = None) -> ImageJob:
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
     db.flush()
@@ -245,10 +269,13 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     active = [j for j in order.image_jobs if j.is_active]
     if active:
         raise ImageJobError(f"По заказу уже есть активное задание #{active[0].id}")
-    photos = usable_photos(order)
-    if not photos:
-        raise ImageJobError("Нет фото клиента в формате JPG/PNG/WEBP")
-    w, h, orientation = oriented_size(order, cfg, photos)
+    # что отправить нейросети: выбранное менеджером (фото и/или макеты) или фото клиента по умолчанию
+    refs = [r for r in (inputs or default_inputs(order)) if ref_path(db, order, r)][:8]
+    if not refs:
+        raise ImageJobError("Нет изображений для нейросети (нужны JPG/PNG/WEBP)" if inputs is None
+                            else "Выбранные изображения недоступны — выберите другие")
+    photos = refs
+    w, h, orientation = oriented_size(order, cfg, [], first_path=ref_path(db, order, refs[0]))
     if prompt is None:
         # пожелания из анкеты → понятная инструкция для нейросети («как на фото» → «ничего не менять…»)
         instruction = instruction or wishes.to_instruction(cfg, wish_text(order, cfg))
@@ -267,7 +294,7 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
         offer_label=order.offer_id or "",
         order_label=order.posting_number or order.order_number or "",
         input_token=secrets.token_urlsafe(32),
-        input_attachment_ids=[a.id for a in photos],
+        input_attachment_ids=[int(r[2:]) if r.startswith("a:") else r for r in refs],
         created_by_id=user.id if user else None,
     )
     if not job.prompt:
@@ -294,7 +321,7 @@ def correction_base(order: Order) -> ImageJob | None:
 
 def create_correction_job(db: Session, order: Order, cfg: dict, correction: str, user: User | None = None,
                           *, prompt: str | None = None, base_job_id: int | None = None,
-                          rewrite: bool = True) -> ImageJob:
+                          rewrite: bool = True, input_ref: str | None = None) -> ImageJob:
     """Доработка последнего макета: на вход нейросети идёт его превью, инструкция — промпт доработки."""
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
@@ -322,7 +349,10 @@ def create_correction_job(db: Session, order: Order, cfg: dict, correction: str,
         prompt_mode=cfg["images"].get("prompt_mode") or "direct",
         width_cm=base.width_cm, height_cm=base.height_cm, skip_generation=False,
         offer_label=base.offer_label, order_label=base.order_label,
-        input_token=secrets.token_urlsafe(32), input_attachment_ids=[],
+        input_token=secrets.token_urlsafe(32),
+        # дорабатываем выбранное менеджером изображение (фото или другой макет) или превью базового макета
+        input_attachment_ids=([int(input_ref[2:]) if input_ref.startswith("a:") else input_ref]
+                              if input_ref and ref_path(db, order, input_ref) else []),
         created_by_id=user.id if user else None,
     )
     db.add(job)
@@ -426,11 +456,9 @@ def input_photo(db: Session, token: str, index: int) -> Path | None:
         return None
     if not 0 <= index < job.input_count:
         return None
-    if job.is_correction:
+    if not job.input_attachment_ids:  # доработка без выбора — превью базового макета
         return preview_file(job.base_job) if job.base_job else None
-    from .models import Attachment
-    att = db.get(Attachment, job.input_attachment_ids[index])
-    return services.attachment_path(att) if att else None
+    return ref_path(db, job.order, job.input_attachment_ids[index])
 
 
 class WorkerReportError(Exception):

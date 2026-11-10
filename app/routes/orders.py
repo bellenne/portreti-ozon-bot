@@ -58,7 +58,7 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     other_files = [a for a in order.attachments if not a.is_client_photo]
     w, h, orientation = images.oriented_size(order, cfg)
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
-                  chats=services.order_chats(db, order),
+                  chats=services.order_chats(db, order), default_inputs=images.default_inputs(order),
                   other_files=other_files, default_wishes=wishes.quick(images.wish_text(order, cfg)),
                   default_w=w, default_h=h,
                   photo_orientation=orientation,
@@ -178,7 +178,10 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
         text = str(form.get("wishes", ""))
         instr = (wishes.to_instruction(cfg, text) if form.get("rewrite") == "1"
                  else (wishes.quick(text), "manual"))
-        job = images.create_job(db, order, cfg, user, instruction=instr,
+        chosen = [str(x) for x in form.getlist("inputs")]
+        if not chosen:
+            raise images.ImageJobError("Выберите хотя бы одно изображение для нейросети")
+        job = images.create_job(db, order, cfg, user, instruction=instr, inputs=chosen,
                                 prompt=images.build_prompt(order, cfg, wishes=instr[0]),
                                 width_cm=width, height_cm=height,
                                 model=model if model in IMAGE_MODELS else None,
@@ -293,10 +296,12 @@ async def image_job_correction(order_id: int, request: Request, user: User = Dep
     cfg = get_settings(db)
     form = await request.form()
     try:
-        base_id = str(form.get("base_job_id", ""))
+        ref = str(form.get("input", ""))
+        base_id = ref[2:] if ref.startswith("j:") else ""
         job = images.create_correction_job(db, order, cfg, str(form.get("correction", "")), user,
                                            prompt=str(form.get("prompt", "")).strip() or None,
                                            rewrite=form.get("rewrite") == "1",
+                                           input_ref=ref if ref.startswith("a:") else None,
                                            base_job_id=int(base_id) if base_id.isdigit() else None)
         flash(request, f"Доработка #{job.id} поставлена в очередь воркера")
     except images.ImageJobError as e:

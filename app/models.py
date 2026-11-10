@@ -159,6 +159,19 @@ class Order(Base):
         return [a for a in self.attachments if a.is_client_photo]
 
     @property
+    def photos_from_client(self) -> list["Attachment"]:
+        return [a for a in self.client_photos if a.origin != "manager"]
+
+    @property
+    def photos_from_manager(self) -> list["Attachment"]:
+        return [a for a in self.client_photos if a.origin == "manager"]
+
+    @property
+    def layouts(self) -> list["ImageJob"]:
+        """Готовые макеты с превью (исходные и доработки)."""
+        return [j for j in self.image_jobs if j.status == "completed" and j.preview_path]
+
+    @property
     def photos_received(self) -> list["Attachment"]:
         """Фото, которые клиент прислал и которые не отклонены Ozon (в т.ч. ещё на проверке)."""
         return [a for a in self.client_photos if not a.blocked and not a.download_failed]
@@ -279,6 +292,8 @@ class Attachment(Base):
     mime: Mapped[str] = mapped_column(String(128), default="")
     size: Mapped[int] = mapped_column(Integer, default=0)
     is_client_photo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # откуда фото: "" — от клиента (из чата Ozon или из старого бота), manager — загрузил менеджер
+    origin: Mapped[str] = mapped_column(String(16), default="")
     download_error: Mapped[str] = mapped_column(Text, default="")
     download_attempts: Mapped[int] = mapped_column(Integer, default=0)
     retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -389,7 +404,8 @@ class ImageJob(Base):
 
     @property
     def input_count(self) -> int:
-        return 1 if self.is_correction else len(self.input_attachment_ids or [])
+        """Сколько изображений получает воркер: выбранные менеджером или превью базового макета (доработка)."""
+        return len(self.input_attachment_ids or []) or (1 if self.is_correction else 0)
 
     @property
     def status_label(self) -> str:

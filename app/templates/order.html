@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Заказ {{ order.title }}{% endblock %}
+{% macro picker(name, kind, checked) %}
+<div class="pick">
+  {% for a in order.photos_from_client if a.local_path and not a.blocked %}{% set r = 'a:' ~ a.id %}
+  <label class="pick-item" title="От клиента"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/media/{{ a.id }}" loading="lazy"><span>клиент</span></label>{% endfor %}
+  {% for a in order.photos_from_manager if a.local_path %}{% set r = 'a:' ~ a.id %}
+  <label class="pick-item mgr" title="Загрузил менеджер"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/media/{{ a.id }}" loading="lazy"><span>менеджер</span></label>{% endfor %}
+  {% for j in order.layouts|reverse %}{% set r = 'j:' ~ j.id %}
+  <label class="pick-item lay" title="Макет #{{ j.id }}"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/image-jobs/{{ j.id }}/preview" loading="lazy"><span>макет #{{ j.id }}</span></label>{% endfor %}
+</div>
+{% endmacro %}
 {% block content %}
 <div class="page-head">
   <h1>Заказ {{ order.title }} <span class="badge st-{{ order.status }}">{{ order.status_label }}</span></h1>
@@ -51,13 +61,13 @@
 
   <div>
     <section class="card">
-      <h2>Фото клиента ({{ order.photos_received|length }})</h2>
+      <h2>От клиента ({{ order.photos_from_client|length }})</h2>
       {% set on_check = order.photos_on_moderation|length %}{% set blocked = order.photos_blocked|length %}
       {% if on_check %}<div class="flash warn small">🕓 {{ on_check }} фото Ozon скрыл на время проверки — скачаем автоматически, когда проверка закончится. Бот не передаст заказ в работу, пока их ждёт.</div>{% endif %}
       {% if blocked %}<div class="flash error small">🚫 {{ blocked }} фото не прошли проверку Ozon — попросите клиента прислать их ещё раз.</div>{% endif %}
-      {% if order.client_photos %}
+      {% if order.photos_from_client %}
       <div class="gallery">
-        {% for a in order.client_photos %}
+        {% for a in order.photos_from_client %}
         <figure>
           {% if a.local_path %}<a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>
           {% elif a.on_moderation %}<span class="img-stub">🕓 На проверке Ozon</span>
@@ -71,10 +81,29 @@
         {% endfor %}
       </div>
       {% else %}<p class="muted">Фото пока нет</p>{% endif %}
+      <h2 class="mt">От менеджера ({{ order.photos_from_manager|length + order.layouts|length }})</h2>
+      {% if order.photos_from_manager or order.layouts %}
+      <div class="gallery">
+        {% for a in order.photos_from_manager %}
+        <figure>
+          <a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>
+          <figcaption>📎 загружено {{ a.created_at|dt('%d.%m %H:%M') }}
+            <form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/toggle"><button class="link small" title="Убрать из фото заказа">✕</button></form>
+          </figcaption>
+        </figure>
+        {% endfor %}
+        {% for j in order.layouts|reverse %}
+        <figure>
+          <a href="/image-jobs/{{ j.id }}/preview" target="_blank"><img src="/image-jobs/{{ j.id }}/preview" loading="lazy"></a>
+          <figcaption>🎨 макет #{{ j.id }}{{ ' (доработка)' if j.is_correction }}{{ ' ✅' if order.approved_job_id == j.id }}</figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+      {% else %}<p class="muted small">Загруженных фото и макетов нет</p>{% endif %}
       <details class="upload">
         <summary class="btn small">📎 Добавить фото вручную</summary>
         <form method="post" action="/orders/{{ order.id }}/photos/upload" enctype="multipart/form-data" class="form">
-          <p class="small muted">Если Ozon не отдал фото или клиент прислал ссылку. Фото будет считаться фото клиента и пойдёт в макет.</p>
+          <p class="small muted">Если Ozon не отдал фото или клиент прислал ссылку. Фото попадёт в «От менеджера», и его можно выбрать для нейросети.</p>
           <label>Файлы <input type="file" name="files" accept="image/*" multiple></label>
           <label>или ссылки, по одной в строке — файл из чата Ozon, Google Диск, Яндекс Диск, прямая ссылка на картинку
             <textarea name="urls" rows="2" placeholder="https://drive.google.com/file/d/…/view"></textarea></label>
@@ -152,9 +181,8 @@
       <details>
         <summary class="btn small">✏️ Доработать макет #{{ base.id }}</summary>
         <form method="post" action="/orders/{{ order.id }}/image-job-correction" class="form">
-          <p class="small muted">Нейросеть получит превью макета #{{ base.id }} и промпт доработки. Доработок: {{ corrections_used }} из {{ cfg.images.max_corrections }} (вручную лимит не действует).</p>
-          <label>Какой вариант дорабатывать
-            <select name="base_job_id">{% for j in order.image_jobs|reverse if j.status == 'completed' and j.preview_path %}<option value="{{ j.id }}">#{{ j.id }}{{ ' — последний' if loop.first }}{{ ' — согласован' if order.approved_job_id == j.id }}</option>{% endfor %}</select></label>
+          <p class="small muted">Выберите, что отправить нейросети на доработку: макет или фото (одно изображение). Доработок: {{ corrections_used }} из {{ cfg.images.max_corrections }} (вручную лимит не действует).</p>
+          {{ picker('input', 'radio', ['j:' ~ base.id]) }}
           <label>Правки клиента <textarea name="correction" rows="3" required></textarea></label>
           <div class="actions">
             <label class="check"><input type="checkbox" name="rewrite" value="1" {{ 'checked' if cfg.images.rewrite_wishes }}> ✨ Обработать ИИ перед отправкой</label>
@@ -169,7 +197,8 @@
         <summary class="btn small">{{ 'Сгенерировать новый макет' if order.image_jobs else '🎨 Сгенерировать макет' }}</summary>
         {% if image_problems %}<p class="flash warn small">Воркер не настроен: {{ image_problems|join('; ') }}. {% if user.is_admin %}<a href="/settings?tab=images">Настройки</a>{% endif %}</p>{% endif %}
         <form method="post" action="/orders/{{ order.id }}/image-job" class="form">
-          <p class="small muted">Фото для воркера: {{ usable_photos }}{% if order.client_photos|length > usable_photos %} из {{ order.client_photos|length }} (берутся JPG/PNG/WEBP, не больше 8){% endif %}</p>
+          <p class="small muted">Что отправить нейросети (до 8 изображений): фото клиента, загруженные менеджером, готовые макеты.</p>
+          {{ picker('inputs', 'checkbox', default_inputs) }}
           <label>Пожелания клиента — встраиваются в промпт нейросети. Пусто или «как на фото» — фото остаётся без изменений, только подгоняется под размер.
             <textarea name="wishes" rows="3" placeholder="Например: Фон: замените на летний парк. Убрать блеск с лица.">{{ default_wishes }}</textarea></label>
           <div class="actions">

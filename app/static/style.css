@@ -208,3 +208,12 @@ details > summary::-webkit-details-marker { display: none; }
 
 .badge.legacy { background: #f3ecdf; color: #7a5a1e; }
 @media (prefers-color-scheme: dark) { .badge.legacy { background: #3a2f1c; color: #e6c88f; } }
+
+.mt { margin-top: 16px; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.pick-item { position: relative; width: 92px; cursor: pointer; display: block; }
+.pick-item img { width: 92px; height: 92px; object-fit: cover; border-radius: 8px; border: 2px solid transparent; display: block; }
+.pick-item input { position: absolute; top: 6px; left: 6px; z-index: 1; }
+.pick-item input:checked + img { border-color: var(--accent, #3b82f6); }
+.pick-item span { display: block; font-size: 11px; text-align: center; color: var(--muted, #888); }
+.pick-item.mgr span { color: #7a5a1e; } .pick-item.lay span { color: #2f6b3a; }
