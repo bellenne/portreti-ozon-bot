@@ -26,7 +26,7 @@
     <td class="num">{{ o.client_photos|length }}{% if o.photos_done %} ✓{% endif %}</td>
     <td class="num">{{ progress[o.id][0] }}/{{ progress[o.id][1] }}</td>
     <td>{{ '—' if o.layout_approval is none else ('нужно' if o.layout_approval else 'нет') }}</td>
-    <td class="nowrap small">{{ o.shipment_date|dt('%d.%m.%Y') }}</td>
+    <td class="nowrap small">{{ o.shipment_date|dt('%d.%m %H:%M') }}{% if o.overdue %}<div><span class="badge hot">−{{ o.overdue_label }}</span></div>{% set st = o.speed_tariff %}{% if st and st.now.kind == 'commission' %}<div class="t-commission">{{ st.now.label }}</div>{% endif %}{% endif %}</td>
     <td class="nowrap small">{{ o.created_at|dt('%d.%m %H:%M') }}</td>
   </tr>
   {% else %}

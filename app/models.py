@@ -131,6 +131,50 @@ class Order(Base):
         return ORDER_STATUSES.get(self.status, self.status)
 
     @property
+    def overdue(self):
+        """На сколько просрочена отгрузка (timedelta) — только пока заказ ещё не отгружен."""
+        if not self.shipment_date or self.ozon_status not in ("awaiting_packaging", "awaiting_deliver",
+                                                              "awaiting_registration", "awaiting_approve"):
+            return None
+        late = utcnow() - self.shipment_date
+        return late if late.total_seconds() > 0 else None
+
+    @property
+    def overdue_label(self) -> str:
+        late = self.overdue
+        if not late:
+            return ""
+        mins = int(late.total_seconds() // 60)
+        d, h, m = mins // 1440, mins % 1440 // 60, mins % 60
+        return " ".join(x for x in (f"{d} д" if d else "", f"{h} ч" if h else "", f"{m} мин" if not d and m else "") if x) or "<1 мин"
+
+    @property
+    def speed_tariff(self) -> dict | None:
+        """Тариф Ozon за скорость отгрузки: сейчас и следующая ступень. Наценка — по сути штраф за просрочку."""
+        t = (self.raw or {}).get("tariffication") if isinstance(self.raw, dict) else None
+        fact = (self.raw or {}).get("tariffication_fact") if isinstance(self.raw, dict) else None
+        if not isinstance(t, dict) and not isinstance(fact, dict):
+            return None
+
+        def step(kind, rate, charge):
+            amount = price_amount(charge) if charge else 0.0
+            name = {"discount": "скидка", "no_discount": "без скидки", "commission": "наценка"}.get(kind or "", kind or "")
+            sign = "−" if kind == "discount" else "+" if kind == "commission" else ""
+            return {"kind": kind or "", "name": name, "rate": rate or 0, "amount": amount,
+                    "label": f"{name} {rate}%" + (f" ({sign}{amount:g} ₽)" if amount else "") if rate else name}
+
+        if isinstance(fact, dict) and fact:
+            f = step(fact.get("tariff_type") or fact.get("current_tariff_type"),
+                     fact.get("tariff_rate") or fact.get("current_tariff_rate"),
+                     fact.get("tariff_charge") or fact.get("current_tariff_charge"))
+            return {"now": f, "next": None, "next_at": None, "final": True}
+        cur = step(t.get("current_tariff_type"), t.get("current_tariff_rate"), t.get("current_tariff_charge"))
+        nxt = (step(t.get("next_tariff_type"), t.get("next_tariff_rate"), t.get("next_tariff_charge"))
+               if t.get("next_tariff_type") else None)
+        from .ozon import parse_dt
+        return {"now": cur, "next": nxt, "next_at": parse_dt(t.get("next_tariff_starts_at")), "final": False}
+
+    @property
     def ozon_status_label(self) -> str:
         return OZON_STATUSES.get(self.ozon_status or "", self.ozon_status or "")
 

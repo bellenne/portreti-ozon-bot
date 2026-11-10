@@ -88,6 +88,8 @@
         {% if o.ozon_status %}<span class="muted small">Ozon: {{ o.ozon_status_label }}</span>{% endif %}</p>
       {% if o.product_name %}<p class="small">{{ o.product_name }}</p>{% endif %}
       {% if o.total is not none %}<p class="order-sum">{{ o.total_label }}</p>{% endif %}
+      {% if o.overdue %}<p class="small"><span class="badge hot">отгрузка просрочена на {{ o.overdue_label }}</span>{% set st = o.speed_tariff %}{% if st and st.now.kind == 'commission' %} <span class="t-commission">{{ st.now.label }}</span>{% endif %}</p>
+      {% elif o.shipment_date and o.ozon_status in ['awaiting_packaging', 'awaiting_deliver'] %}<p class="small muted">Отгрузить до {{ o.shipment_date|dt }}</p>{% endif %}
       <dl class="kv">
         <dt>Фото клиента</dt><dd>{{ o.client_photos|length }} {% if o.photos_done %}✓ все{% endif %}</dd>
         {% for fdef in cfg.bot.fields %}

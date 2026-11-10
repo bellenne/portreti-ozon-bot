@@ -219,3 +219,7 @@ details > summary::-webkit-details-marker { display: none; }
 .pick-item.mgr span { color: #7a5a1e; } .pick-item.lay span { color: #2f6b3a; }
 
 .hide-done { margin: 4px 0 6px; }
+
+.t-commission { color: var(--danger); font-weight: 600; }
+.t-discount { color: #2f8a4a; }
+.t-no_discount { color: var(--muted); }

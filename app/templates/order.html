@@ -230,7 +230,10 @@
         <dt>Кол-во / цена</dt><dd>{{ order.quantity }} / {{ order.price or '—' }}</dd>
         <dt>Сумма</dt><dd><b>{{ order.total_label }}</b></dd>
         <dt>Принят в обработку</dt><dd>{{ order.in_process_at|dt }}</dd>
-        <dt>Отгрузить до</dt><dd>{{ order.shipment_date|dt }}</dd>
+        <dt>Отгрузить до</dt><dd>{{ order.shipment_date|dt }}{% if order.overdue %} <span class="badge hot">просрочено на {{ order.overdue_label }}</span>{% endif %}</dd>
+        {% set st = order.speed_tariff %}{% if st %}
+        <dt>Тариф Ozon за скорость</dt><dd><span class="tariff t-{{ st.now.kind }}">{{ st.now.label }}</span>{% if st.final %} <span class="muted small">(итог после отгрузки)</span>{% endif %}
+          {% if st.next %}<div class="small muted">с {{ st.next_at|dt }} — <span class="t-{{ st.next.kind }}">{{ st.next.label }}</span></div>{% endif %}</dd>{% endif %}
         <dt>Данные собраны</dt><dd>{{ order.completed_at|dt }}</dd>
       </dl>
     </section>
