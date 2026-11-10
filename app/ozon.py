@@ -184,6 +184,25 @@ class OzonClient:
             payload["from_message_id"] = int(from_message_id) if from_message_id.isdigit() else from_message_id
         self._post("/v2/chat/read", payload)
 
+    def cancel_reasons(self, posting_number: str) -> list[dict]:
+        """Причины, по которым продавец может отменить это FBS-отправление: [{id, title}]."""
+        data = self._post("/v1/posting/fbs/cancel-reason", {"related_posting_numbers": [posting_number]})
+        for item in data.get("result") or []:
+            if str(item.get("posting_number")) == posting_number:
+                return [{"id": int(r["id"]), "title": r.get("title") or str(r["id"])}
+                        for r in item.get("reasons") or [] if r.get("id") is not None]
+        return []
+
+    def cancel_posting(self, posting_number: str, reason_id: int, message: str = "") -> None:
+        """Отмена FBS-отправления продавцом (POST /v2/posting/fbs/cancel)."""
+        self._write("отмена заказа")
+        payload = {"posting_number": posting_number, "cancel_reason_id": int(reason_id)}
+        if message:
+            payload["cancel_reason_message"] = message[:500]
+        data = self._post("/v2/posting/fbs/cancel", payload)
+        if data.get("result") is False:
+            raise OzonError("Ozon не подтвердил отмену")
+
     def start_chat(self, posting_number: str, allow_in_dry_run: bool = False) -> str:
         """Чат с покупателем по отправлению: существующий или новый (Ozon возвращает chat_id)."""
         if not allow_in_dry_run:

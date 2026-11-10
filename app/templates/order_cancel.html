@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Отмена заказа {{ order.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Отмена заказа {{ order.title }}</h1>
+  <div class="head-actions"><a class="btn" href="/orders/{{ order.id }}">← К заказу</a></div>
+</div>
+<div class="card form narrow">
+  <p>Отправление <b>{{ order.posting_number }}</b> · {{ order.product_name }} · {{ order.total_label }} · Ozon: {{ order.ozon_status_label }}</p>
+  {% if warning %}<div class="flash warn small">⚠ {{ warning }}</div>{% endif %}
+  {% if error %}<div class="flash error small">{{ error }}</div>
+  {% elif not reasons %}<div class="flash warn small">Ozon не вернул причин отмены — отменить это отправление через API сейчас нельзя.</div>
+  {% else %}
+  <form method="post" action="/orders/{{ order.id }}/cancel"
+        onsubmit="return confirm('Отменить отправление {{ order.posting_number }} в Ozon? Это нельзя отменить.')">
+    <label>Причина отмены (список от Ozon для этого отправления)
+      <select name="reason_id" required>
+        {% for r in reasons %}<option value="{{ r.id }}">{{ r.title }}</option>{% endfor %}
+      </select></label>
+    <label>Комментарий — обязателен для причины «Другое», уйдёт в Ozon
+      <textarea name="message" rows="3" maxlength="400"></textarea></label>
+    <p class="small muted">Заказ отменится в Ozon, покупателю вернут деньги. У нас заказ станет «Отменён», бот в чате замолчит, ожидающие задания на макет отменятся.</p>
+    <button class="btn danger">Отменить заказ в Ozon</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

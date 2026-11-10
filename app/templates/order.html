@@ -17,6 +17,7 @@
     {% for c in chats %}<a class="btn primary" href="/chats/{{ c.id }}">💬 {{ 'Общий чат покупателя' if order.shared_chat_posting and not order.chats else 'Чат' }}{% if chats|length > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
     {% if not chats and order.posting_number and not order.is_test %}<form method="post" action="/orders/{{ order.id }}/find-chat" class="inline"><button class="btn" title="Спросить у Ozon чат по номеру отправления и привязать его">🔎 Найти чат в Ozon</button></form>{% endif %}
     {% if order.client_photos %}<a class="btn primary" href="/orders/{{ order.id }}/photos.zip">⬇ Фото и ТЗ (zip)</a>{% endif %}
+    {% if order.posting_number and not order.is_test and order.status != 'cancelled' and order.ozon_status != 'cancelled' %}<a class="btn danger" href="/orders/{{ order.id }}/cancel">✕ Отменить заказ</a>{% endif %}
   </div>
 </div>
 

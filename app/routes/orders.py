@@ -193,6 +193,72 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
     return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)
 
 
+def _cancel_warning(order: Order) -> str:
+    if images.printing_job(order):
+        return "Макет уже отправлен в печать (MES / производство) — после отмены снимите его с производства вручную."
+    if order.status in ("done", "placed"):
+        return "Заказ уже сделан."
+    return ""
+
+
+@router.get("/orders/{order_id}/cancel")
+def cancel_page(order_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    reasons, error = [], ""
+    if order.is_test or not order.posting_number:
+        error = "Это не заказ Ozon — отменять в Ozon нечего."
+    elif order.status == "cancelled" or order.ozon_status == "cancelled":
+        error = "Заказ уже отменён."
+    elif not services.ozon_configured(cfg):
+        error = "Не настроен доступ к Ozon."
+    else:
+        try:
+            reasons = services.ozon_client(cfg).cancel_reasons(order.posting_number)
+        except OzonError as e:
+            error = f"Ozon не вернул причины отмены: {e}"
+    return render(request, "order_cancel.html", order=order, reasons=reasons, error=error,
+                  warning=_cancel_warning(order))
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_order(order_id: int, request: Request, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    """Отмена отправления в Ozon менеджером; у нас — статус «Отменён», бот молчит, макеты в очереди снимаются."""
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    reason = str(form.get("reason_id", ""))
+    message = str(form.get("message", "")).strip()
+    try:
+        if order.is_test or not order.posting_number or not reason.isdigit():
+            raise OzonError("Нельзя отменить: нет отправления Ozon или причины")
+        reasons = {r["id"]: r["title"] for r in services.ozon_client(cfg).cancel_reasons(order.posting_number)}
+        if int(reason) not in reasons:
+            raise OzonError("Эта причина недоступна для отправления — обновите страницу")
+        if reasons[int(reason)].lower().startswith("друг") and not message:
+            raise OzonError("Для причины «Другое» нужен комментарий")
+        services.ozon_client(cfg).cancel_posting(order.posting_number, int(reason), message)
+    except OzonError as e:
+        flash(request, f"Заказ не отменён: {e}", "error")
+        return RedirectResponse(f"/orders/{order.id}/cancel", status_code=303)
+    order.status = "cancelled"
+    order.ozon_status = "cancelled"
+    for job in order.image_jobs:
+        if job.status in ("pending", "claimed"):
+            job.status = "cancelled"
+    text = (f"❌ {user.display_name} отменил заказ в Ozon. Причина: {reasons[int(reason)]}"
+            + (f" — {message}" if message else ""))
+    for ch in services.order_chats(db, order):
+        services.add_note(db, ch, text)
+        if ch.order_id == order.id:
+            ch.mode, ch.needs_attention, ch.handoff_reason = "manager", False, ""
+    order.manager_notes = (text + "\n" + (order.manager_notes or "")).strip()
+    db.commit()
+    flash(request, f"Заказ {order.posting_number} отменён в Ozon")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
 @router.post("/orders/{order_id}/find-chat")
 def find_chat(order_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Находит чат покупателя по номеру отправления (Ozon /v1/chat/start), привязывает и открывает его."""
