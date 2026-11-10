@@ -56,6 +56,35 @@ def classify_chat(chat: Chat, skus: set[str]) -> str:
     return chat.product_kind or ""
 
 
+# ---------- заказы на несколько картин ----------
+
+def multi_reason(db: Session, order: Order | None) -> str:
+    """Почему заказ лучше вести менеджеру: несколько картин в отправлении или у покупателя несколько заказов
+    в одном чате (бот ведёт один портрет на чат). Пусто — бот справится сам."""
+    if not order or not order.posting_number:
+        return ""
+    parts = []
+    if (order.quantity or 1) > 1:
+        parts.append(f"в заказе {order.quantity} картины")
+    others = db.query(Order).filter(Order.shared_chat_posting == order.posting_number).all()
+    if order.shared_chat_posting:
+        others.append(db.query(Order).filter_by(posting_number=order.shared_chat_posting).first())
+    others = [o for o in others if o and o.id != order.id]
+    if others:
+        parts.append("у покупателя ещё " + ", ".join(f"{o.posting_number} ({o.quantity or 1} шт)" for o in others))
+    return "; ".join(parts)
+
+
+def flag_multi(db: Session, chat: Chat, reason: str) -> None:
+    """Передать менеджеру без сообщения клиенту (менеджер напишет сам)."""
+    if chat.mode == "manager" and chat.handoff_reason.startswith("несколько картин"):
+        return
+    chat.mode = "manager"
+    chat.needs_attention = True
+    chat.handoff_reason = f"несколько картин: {reason}"[:500]
+    add_note(db, chat, f"👥 Заказ на несколько картин ({reason}) — бот такие не ведёт, ведите вручную")
+
+
 # ---------- переезд со старого бота ----------
 
 def legacy_chat(chat: Chat, cfg: dict) -> bool:

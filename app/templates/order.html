@@ -191,6 +191,7 @@
       <h2>Ozon</h2>
       <dl class="kv">
         <dt>Отправление</dt><dd>{{ order.posting_number or '—' }}</dd>
+        {% if order.shared_chat_posting %}<dt>Чат покупателя</dt><dd>общий с заказом <a href="/chats?q={{ order.shared_chat_posting }}">{{ order.shared_chat_posting }}</a></dd>{% endif %}
         <dt>Заказ</dt><dd>{{ order.order_number or '—' }}</dd>
         <dt>Статус Ozon</dt><dd>{{ order.ozon_status_label or '—' }}</dd>
         <dt>Товар</dt><dd>{{ order.product_name or '—' }}</dd>

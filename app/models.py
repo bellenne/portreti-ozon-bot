@@ -109,6 +109,8 @@ class Order(Base):
     approved_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # ориентация картины по просьбе клиента или менеджера: "" — по фото, portrait | landscape
     orientation: Mapped[str] = mapped_column(String(16), default="")
+    # у покупателя один чат на несколько заказов: здесь — отправление, к которому привязан общий чат
+    shared_chat_posting: Mapped[str] = mapped_column(String(64), default="")
     # о каком сочетании «фото + холст» клиента уже предупредили, что пропорции будут подогнаны
     proportion_notice: Mapped[str] = mapped_column(String(64), default="")
     layout_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

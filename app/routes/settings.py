@@ -163,6 +163,7 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "greeting": g("greeting"),
             "handoff_message": g("handoff_message"),
             "offhours_message": g("offhours_message"),
+            "multi_to_manager": b("multi_to_manager"),
             "proportion_notice_enabled": b("proportion_notice_enabled"),
             "proportion_message": g("proportion_message"),
             "reminders_enabled": b("reminders_enabled"),

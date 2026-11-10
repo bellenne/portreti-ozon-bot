@@ -466,6 +466,13 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
     upto = max(m.id for m in chat.messages)
 
     order = services.ensure_order(db, chat, cfg)
+    multi = services.multi_reason(db, order) if cfg["bot"].get("multi_to_manager", True) else ""
+    if multi and chat.mode == "bot" and not chat.is_test:
+        # несколько картин (или несколько заказов в чате) — бот ведёт только по одному портрету
+        chat.processed_upto_id = max(m.id for m in chat.messages)
+        db.commit()
+        handoff(db, cfg, chat, f"несколько картин: {multi}")
+        return
     # фото из новых сообщений клиента → в заказ
     for m in new_msgs:
         for att in m.attachments:

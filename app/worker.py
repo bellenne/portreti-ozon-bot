@@ -324,7 +324,8 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
     started = 0
     with SessionLocal() as db:
         orders = (db.query(Order).filter(Order.posting_number.isnot(None), Order.ozon_status.in_(ACTIVE_POSTING),
-                                         ~Order.chats.any()).order_by(Order.id.desc()).limit(limit).all())
+                                         ~Order.chats.any(), Order.shared_chat_posting == "")
+                  .order_by(Order.id.desc()).limit(limit).all())
         cut = parse_dt(cfg["bot"].get("takeover_from"))
         for order in orders:
             if cut and (order.in_process_at or order.created_at) < cut:
@@ -338,7 +339,16 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
                 continue
             chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first()
             if chat and chat.order and chat.order.posting_number and chat.order_id != order.id:
-                continue  # этот чат покупателя уже ведёт другой его заказ
+                # у покупателя один чат на несколько заказов: запоминаем связь, ведёт менеджер
+                order.shared_chat_posting = chat.order.posting_number
+                order.manager_notes = (f"Чат покупателя общий с заказом {chat.order.posting_number}\n"
+                                       + (order.manager_notes or "")).strip()
+                services.add_note(db, chat, f"🔗 У покупателя ещё заказ {order.posting_number} "
+                                            f"({order.quantity or 1} шт) — переписка в этом же чате")
+                if bot_multi := (cfg["bot"].get("multi_to_manager", True) and services.multi_reason(db, chat.order)):
+                    services.flag_multi(db, chat, bot_multi)
+                db.commit()
+                continue
             if not chat:
                 chat = Chat(ozon_chat_id=chat_id, source="ozon", chat_type="BUYER_SELLER", mode="bot")
                 db.add(chat)
@@ -355,6 +365,8 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
             if talked:
                 services.add_note(db, chat, f"🔗 Чат найден по отправлению {order.posting_number} — переписка уже "
                                             "идёт, приветствие не нужно")
+            elif bot.get("multi_to_manager", True) and (multi := services.multi_reason(db, order)):
+                services.flag_multi(db, chat, multi)  # не здороваемся: заказ на несколько картин ведёт менеджер
             elif (bot.get("enabled") and bot.get("greeting") and order.ozon_status in GREET_POSTING
                   and order.status in ("new", "collecting")):
                 services.add_note(db, chat, f"🔗 Новый заказ {order.posting_number}: чат найден, пишем первыми")
