@@ -140,6 +140,7 @@
     <label>Звать менеджера после отклонённых фото, шт. <input type="number" name="max_blocked_photos" value="{{ b.max_blocked_photos }}" min="1"></label>
   </div>
   <label>Сообщение, если Ozon не пропустил фото<textarea name="photo_blocked_message" rows="2">{{ b.photo_blocked_message }}</textarea></label>
+  <label class="check"><input type="checkbox" name="confirm_all_photos" value="1" {{ 'checked' if b.confirm_all_photos }}> Спрашивать «это все фото?» и ждать подтверждения клиента (без галочки — достаточно минимума фото)</label>
   <label>Дополнительные правила для бота<textarea name="extra_rules" rows="3" placeholder="Например: если просят срочно — передай менеджеру">{{ b.extra_rules }}</textarea></label>
   <div class="actions"><button class="btn primary">Сохранить</button></div>
 </form>

@@ -81,6 +81,7 @@ DEFAULTS: dict[str, dict] = {
         "shop_info": "Мы рисуем портреты по фотографиям клиентов. Срок изготовления 3–5 рабочих дней после согласования.",
         "product_info": "",
         "min_photos": 1,
+        "confirm_all_photos": False,  # спрашивать «это все фото?» и ждать подтверждения (тормозит заказы)
         "fields": DEFAULT_FIELDS,
         "ask_layout_approval": True,
         "debounce_seconds": 15,

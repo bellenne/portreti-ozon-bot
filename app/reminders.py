@@ -28,7 +28,7 @@ def client_todo(order: Order, cfg: dict) -> list[str]:
     min_photos = int(bot.get("min_photos", 1) or 0)
     if services.photos_count(order) < min_photos:
         todo.append("Прислать сюда в чат фото для портрета")
-    elif min_photos and not order.photos_done:
+    elif bot.get("confirm_all_photos") and min_photos and not order.photos_done:
         todo.append("Подтвердить, что все фото отправлены")
     for f in bot.get("fields", []):
         if f.get("required") and not services.field_filled((order.details or {}).get(f["key"])):

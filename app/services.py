@@ -356,7 +356,7 @@ def missing_items(order: Order, cfg: dict) -> list[str]:
     min_photos = int(bot.get("min_photos", 1) or 0)
     if photos_count(order) < min_photos:
         missing.append(f"фото (получено {photos_count(order)} из минимум {min_photos})")
-    elif not order.photos_done and min_photos > 0:
+    elif bot.get("confirm_all_photos") and not order.photos_done and min_photos > 0:
         missing.append("подтверждение, что все фото отправлены")
     for f in bot.get("fields", []):
         if f.get("required") and not field_filled((order.details or {}).get(f["key"])):

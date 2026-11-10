@@ -155,6 +155,7 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "shop_info": g("shop_info"),
             "product_info": g("product_info"),
             "min_photos": max(0, _int(form.get("min_photos"), 1)),
+            "confirm_all_photos": b("confirm_all_photos"),
             "fields": fields,
             "ask_layout_approval": b("ask_layout_approval"),
             "debounce_seconds": max(0, _int(form.get("debounce_seconds"), 15)),
