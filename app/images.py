@@ -683,6 +683,9 @@ def place_with_mes_names(db: Session, cfg: dict, job: ImageJob, user: User | Non
         raise ImageJobError("Размещение уже выполняется — дождитесь результата")
     if old.status != "withdrawn":
         old.status = "withdrawn"
+    for p in job.placements:  # неудачная попытка создать второй заказ в MES (обычно конфликт) больше не нужна
+        if p.status == "mes_failed":
+            p.status = "withdrawn"
     files = [{k: f[k] for k in ("serial", "instance_code", "layout_key", "filename") if k in f}
              | {"status": "pending", **({"mes_serial": f["mes_serial"]} if "mes_serial" in f else {})}
              for f in old.files]
