@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from sqlalchemy import func
 
-from . import agent, images, mes, services
+from . import agent, images, mes, reminders, services
 from .db import SessionLocal
 from .models import Attachment, Chat, Message, Order, price_amount, utcnow
 from .ozon import OzonError, parse_dt
@@ -466,6 +466,7 @@ class Worker(threading.Thread):
         self._next_chats = 0.0
         self._next_orders = 0.0
         self._next_moderation = 0.0
+        self._next_reminders = 0.0
 
     def wake(self, force_sync: bool = False) -> None:
         if force_sync:
@@ -527,6 +528,9 @@ class Worker(threading.Thread):
             if not services.dry_run(cfg):
                 mes.process_queue(cfg)  # заказы в MES после согласования макета
             images.process_approval_timeouts(cfg)  # клиент не ответил в срок согласования
+            if now >= self._next_reminders:
+                self._next_reminders = now + 300
+                reminders.process(cfg)  # напоминания молчащим клиентам
         except Exception as e:  # noqa: BLE001
             _set_error(f"MES: {e!r}")
 

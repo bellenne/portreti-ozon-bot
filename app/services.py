@@ -40,6 +40,9 @@ def touch_chat(chat: Chat, msg: Message) -> None:
         chat.last_message_preview = preview.replace("\n", " ")[:250]
     if msg.author == "customer":
         chat.last_customer_message_at = msg.created_at
+        chat.reminders_sent = 0  # клиент ответил — счётчик напоминаний заново
+        if chat.handoff_reason == "клиент не отвечает на напоминания":
+            chat.needs_attention, chat.handoff_reason = False, ""
 
 
 def add_note(db: Session, chat: Chat, text: str) -> Message:

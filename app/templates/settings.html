@@ -114,6 +114,17 @@
   <label>Сообщение при передаче менеджеру<textarea name="handoff_message" rows="2">{{ b.handoff_message }}</textarea></label>
   <label>То же в нерабочее время и выходные (<code>{now}</code> — «Рабочий день менеджера закончился» / «Сегодня у менеджера выходной», <code>{schedule}</code> — график, <code>{when}</code> — «завтра с 9:00»)<textarea name="offhours_message" rows="2">{{ b.offhours_message }}</textarea></label>
   <label>Сообщение, когда всё собрано (<code>{summary}</code> — список собранных данных)<textarea name="complete_message" rows="3">{{ b.complete_message }}</textarea></label>
+  <h3>Напоминания молчащим клиентам</h3>
+  <p class="small muted">Если бот ждёт от клиента фото или ответы, а клиент молчит, бот напомнит, что осталось сделать (вопросы анкеты). После последнего напоминания чат помечается для менеджера. Клиент ответил — счёт заново.</p>
+  <label class="check"><input type="checkbox" name="reminders_enabled" value="1" {{ 'checked' if b.reminders_enabled }}> Напоминать</label>
+  <div class="row">
+    <label>Через сколько часов молчания <input type="number" step="0.5" min="1" name="reminder_after_hours" value="{{ b.reminder_after_hours }}"></label>
+    <label>Сколько напоминаний <input type="number" min="0" name="reminder_max" value="{{ b.reminder_max }}"></label>
+    <label>Писать с <input name="reminder_from" value="{{ b.reminder_from }}"></label>
+    <label>до <input name="reminder_to" value="{{ b.reminder_to }}"></label>
+  </div>
+  <label>Первое напоминание (<code>{todo}</code> — что осталось, списком)<textarea name="reminder_message" rows="3">{{ b.reminder_message }}</textarea></label>
+  <label>Следующие напоминания<textarea name="reminder_message_repeat" rows="3">{{ b.reminder_message_repeat }}</textarea></label>
   <h3>Фото «скрыты на время проверки» Ozon</h3>
   <p class="small muted">Пока Ozon проверяет фото, оно недоступно: бот считает его присланным, не просит прислать заново и ждёт окончания проверки, прежде чем передать заказ в работу.</p>
   <div class="row">

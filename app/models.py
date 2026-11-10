@@ -187,6 +187,9 @@ class Chat(Base):
     processed_upto_id: Mapped[int] = mapped_column(Integer, default=0)  # локальный Message.id
     bot_replies: Mapped[int] = mapped_column(Integer, default=0)
     bot_errors: Mapped[int] = mapped_column(Integer, default=0)
+    # напоминания молчащему клиенту (сбрасываются, когда клиент пишет)
+    reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
+    last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     order: Mapped[Order | None] = relationship(back_populates="chats")
