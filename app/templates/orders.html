@@ -14,10 +14,12 @@
 </div>
 <div class="card flush">
 <table class="table orders">
-  <thead><tr><th>Отправление</th><th>Товар</th><th>Статус</th><th>Фото</th><th>Анкета</th><th>Макет</th><th>Отгрузка</th><th>Создан</th></tr></thead>
+  <thead><tr><th></th><th>Отправление</th><th>Товар</th><th>Статус</th><th>Фото</th><th>Анкета</th><th>Макет</th><th>Отгрузка</th><th>Создан</th></tr></thead>
   <tbody>
   {% for o in orders %}
   <tr onclick="location='/orders/{{ o.id }}'" class="clickable">
+    {% set ch = chat_of.get(o.id) %}
+    <td class="nowrap">{% if ch %}<a href="/chats/{{ ch }}" onclick="event.stopPropagation()" title="Открыть чат">💬</a>{% endif %}</td>
     <td><a href="/orders/{{ o.id }}">{{ o.title }}</a>{% if o.ozon_status %}<div class="muted small">{{ o.ozon_status_label }}</div>{% endif %}</td>
     <td class="small">{{ o.product_name|truncate(70) }}{% if o.offer_id %}<div class="muted">{{ o.offer_id }}</div>{% endif %}</td>
     <td><span class="badge st-{{ o.status }}">{{ o.status_label }}</span></td>
@@ -28,7 +30,7 @@
     <td class="nowrap small">{{ o.created_at|dt('%d.%m %H:%M') }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="8" class="muted pad">Заказов нет. Заказы загружаются из Ozon по выбранным товарам или создаются из чатов.</td></tr>
+  <tr><td colspan="9" class="muted pad">Заказов нет. Заказы загружаются из Ozon по выбранным товарам или создаются из чатов.</td></tr>
   {% endfor %}
   </tbody>
 </table>

@@ -4,7 +4,8 @@
 <div class="page-head">
   <h1>Заказ {{ order.title }} <span class="badge st-{{ order.status }}">{{ order.status_label }}</span></h1>
   <div class="head-actions">
-    {% for c in order.chats %}<a class="btn" href="/chats/{{ c.id }}">💬 Чат{% if order.chats|length > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+    {% for c in chats %}<a class="btn primary" href="/chats/{{ c.id }}">💬 {{ 'Общий чат покупателя' if order.shared_chat_posting and not order.chats else 'Чат' }}{% if chats|length > 1 %} {{ loop.index }}{% endif %}</a>{% endfor %}
+    {% if not chats and order.posting_number and not order.is_test %}<form method="post" action="/orders/{{ order.id }}/find-chat" class="inline"><button class="btn" title="Спросить у Ozon чат по номеру отправления и привязать его">🔎 Найти чат в Ozon</button></form>{% endif %}
     {% if order.client_photos %}<a class="btn primary" href="/orders/{{ order.id }}/photos.zip">⬇ Фото и ТЗ (zip)</a>{% endif %}
   </div>
 </div>

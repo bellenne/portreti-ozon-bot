@@ -75,6 +75,16 @@ def multi_reason(db: Session, order: Order | None) -> str:
     return "; ".join(parts)
 
 
+def order_chats(db: Session, order: Order) -> list[Chat]:
+    """Чаты заказа: свои или общий чат покупателя (если заказ делит чат с другим своим заказом)."""
+    if order.chats:
+        return list(order.chats)
+    if order.shared_chat_posting:
+        other = db.query(Order).filter_by(posting_number=order.shared_chat_posting).first()
+        return list(other.chats) if other else []
+    return []
+
+
 def flag_multi(db: Session, chat: Chat, reason: str) -> None:
     """Передать менеджеру без сообщения клиенту (менеджер напишет сам)."""
     if chat.mode == "manager" and chat.handoff_reason.startswith("несколько картин"):

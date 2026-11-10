@@ -31,7 +31,17 @@ def orders_page(request: Request, status: str = "", q: str = "", test: int = 0,
     cfg = get_settings(db)
     req = [f["key"] for f in cfg["bot"].get("fields", []) if f.get("required")]
     progress = {o.id: (sum(services.field_filled((o.details or {}).get(k)) for k in req), len(req)) for o in orders}
-    return render(request, "orders.html", orders=orders, status=status, q=q, test=test, cfg=cfg, progress=progress)
+    # чат заказа (или общий чат покупателя, если заказ его делит с другим своим заказом)
+    by_posting = {o.posting_number: o for o in orders if o.posting_number}
+    chat_of = {}
+    for o in orders:
+        src = o if o.chats else by_posting.get(o.shared_chat_posting)
+        if src is None and o.shared_chat_posting:
+            src = db.query(Order).filter_by(posting_number=o.shared_chat_posting).first()
+        if src and src.chats:
+            chat_of[o.id] = src.chats[0].id
+    return render(request, "orders.html", orders=orders, status=status, q=q, test=test, cfg=cfg, progress=progress,
+                  chat_of=chat_of)
 
 
 def _get_order(db: Session, order_id: int) -> Order:
@@ -48,6 +58,7 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     other_files = [a for a in order.attachments if not a.is_client_photo]
     w, h, orientation = images.oriented_size(order, cfg)
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
+                  chats=services.order_chats(db, order),
                   other_files=other_files, default_wishes=wishes.quick(images.wish_text(order, cfg)),
                   default_w=w, default_h=h,
                   photo_orientation=orientation,
@@ -177,6 +188,52 @@ async def image_job_create(order_id: int, request: Request, user: User = Depends
     except images.ImageJobError as e:
         flash(request, str(e), "error")
     return RedirectResponse(f"/orders/{order.id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/find-chat")
+def find_chat(order_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Находит чат покупателя по номеру отправления (Ozon /v1/chat/start), привязывает и открывает его."""
+    from ..models import Chat
+    from ..worker import sync_chat_history
+
+    order = _get_order(db, order_id)
+    if existing := services.order_chats(db, order):
+        return RedirectResponse(f"/chats/{existing[0].id}", status_code=303)
+    cfg = get_settings(db)
+    if not order.posting_number or not services.ozon_configured(cfg):
+        flash(request, "У заказа нет отправления Ozon или не настроен доступ к Ozon", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    client = services.ozon_client(cfg)
+    try:
+        chat_id = client.start_chat(order.posting_number, allow_in_dry_run=True)
+    except OzonError as e:
+        flash(request, f"Ozon не дал чат: {e}", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    chat = db.query(Chat).filter_by(ozon_chat_id=chat_id).first() if chat_id else None
+    if not chat_id:
+        flash(request, "Ozon не вернул чат по этому отправлению", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    if chat and chat.order and chat.order.posting_number and chat.order_id != order.id:
+        order.shared_chat_posting = chat.order.posting_number  # чат покупателя уже ведёт другой его заказ
+        services.add_note(db, chat, f"🔗 У покупателя ещё заказ {order.posting_number} ({order.quantity or 1} шт)")
+        db.commit()
+        flash(request, f"Это общий чат покупателя — он привязан к заказу {chat.order.posting_number}")
+        return RedirectResponse(f"/chats/{chat.id}", status_code=303)
+    if not chat:
+        chat = Chat(ozon_chat_id=chat_id, source="ozon", chat_type="BUYER_SELLER", mode="manager")
+        db.add(chat)
+        db.flush()
+    services.link_chat_to_posting(db, chat, order.posting_number)
+    services.add_note(db, chat, f"🔗 {user.display_name}: чат найден по отправлению {order.posting_number}")
+    chat.processed_upto_id = max((m.id for m in chat.messages), default=0)
+    db.commit()
+    try:
+        sync_chat_history(db, cfg, chat, client)
+        chat.processed_upto_id = max((m.id for m in chat.messages), default=0)  # старое бот не разбирает
+        db.commit()
+    except OzonError:
+        pass
+    return RedirectResponse(f"/chats/{chat.id}", status_code=303)
 
 
 @router.post("/orders/{order_id}/photos/upload")
