@@ -46,8 +46,11 @@ def plan_for(o: dict) -> dict:
     placed = next((j for j in o["jobs"] if j["placement_state"] == "completed"), None)
     has_jobs = bool(o["jobs"])
     if placed:
-        return {"order": "placed", "chat": "manager", "attention": False, "job": placed["id"],
-                "why": "макет уже в производстве (старый бот отправил в MES и печать)"}
+        mes_id = next((h["external_order_id"] for h in placed["webhooks"] if h.get("external_order_id")), "")
+        # закрытый старым ботом заказ — в чате остаётся бот: на «спасибо» ответит, вопросы передаст менеджеру
+        return {"order": "placed", "chat": "bot" if o["status"] == "closed" else "manager", "attention": False,
+                "job": placed["id"],
+                "why": f"макет уже в производстве (старый бот отправил в MES{' #' + mes_id if mes_id else ''} и печать)"}
     if o["status"] == "waiting_approval":
         return {"order": "layout_sent", "chat": "bot", "attention": False, "job": o["jobs"][-1]["id"],
                 "why": "макет отправлен клиенту, ждём согласования — ответ разберёт новый бот"}
