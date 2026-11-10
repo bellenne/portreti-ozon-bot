@@ -192,7 +192,7 @@
       <dl class="kv">
         <dt>Отправление</dt><dd>{{ order.posting_number or '—' }}</dd>
         <dt>Заказ</dt><dd>{{ order.order_number or '—' }}</dd>
-        <dt>Статус Ozon</dt><dd>{{ order.ozon_status or '—' }}</dd>
+        <dt>Статус Ozon</dt><dd>{{ order.ozon_status_label or '—' }}</dd>
         <dt>Товар</dt><dd>{{ order.product_name or '—' }}</dd>
         <dt>Артикул / SKU</dt><dd>{{ order.offer_id or '—' }} / {{ order.sku or '—' }}</dd>
         <dt>Кол-во / цена</dt><dd>{{ order.quantity }} / {{ order.price or '—' }}</dd>

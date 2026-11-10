@@ -304,7 +304,9 @@ ACTIVE_POSTING = {"awaiting_registration", "awaiting_approve", "awaiting_packagi
                   "acceptance_in_progress"}
 
 
-GREET_POSTING = {"awaiting_registration", "awaiting_approve", "awaiting_packaging"}
+# Ozon иногда переводит заказ в «Ожидается отправка» (awaiting_deliver) раньше, чем мы его сделали, —
+# такие заказы тоже наши: пишем первыми, пока мы по заказу ещё ничего не начали
+GREET_POSTING = ACTIVE_POSTING
 
 
 def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
@@ -352,7 +354,8 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
             if talked:
                 services.add_note(db, chat, f"🔗 Чат найден по отправлению {order.posting_number} — переписка уже "
                                             "идёт, приветствие не нужно")
-            elif bot.get("enabled") and bot.get("greeting") and order.ozon_status in GREET_POSTING:
+            elif (bot.get("enabled") and bot.get("greeting") and order.ozon_status in GREET_POSTING
+                  and order.status in ("new", "collecting")):
                 services.add_note(db, chat, f"🔗 Новый заказ {order.posting_number}: чат найден, пишем первыми")
                 services.send_text(db, cfg, chat, bot["greeting"], "bot")
                 chat.bot_replies += 1

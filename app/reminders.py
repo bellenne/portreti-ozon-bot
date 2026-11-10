@@ -12,6 +12,7 @@ from datetime import timedelta
 from . import schedule, services
 from .db import SessionLocal
 from .models import Chat, Order, utcnow
+from .ozon import parse_dt
 
 log = logging.getLogger(__name__)
 
@@ -57,8 +58,13 @@ def due(chat: Chat, cfg: dict) -> bool:
     if chat.reminders_sent >= int(b.get("reminder_max", 3) or 0):
         return False
     talk = [m for m in chat.messages if m.author != "system"]
-    if not talk or talk[-1].author == "customer":
-        return False  # клиент написал последним — это работа бота, а не напоминание
+    if not talk or talk[-1].author != "bot":
+        # напоминаем только о вопросе, который задал сам бот: если последним писал клиент, менеджер
+        # или старый бот/сотрудник из кабинета Ozon («Продавец»), напоминание неуместно
+        return False
+    started = parse_dt(b.get("ignore_before"))
+    if started and talk[-1].created_at < started:
+        return False  # вопрос задан до включения бота
     since = max(talk[-1].created_at, chat.last_reminder_at or talk[-1].created_at)
     return utcnow() - since >= timedelta(hours=float(b.get("reminder_after_hours", 3) or 3))
 

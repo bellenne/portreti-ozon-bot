@@ -81,7 +81,7 @@
     <div class="card">
       <h3><a href="/orders/{{ o.id }}">Заказ {{ o.title }}</a></h3>
       <p><span class="badge st-{{ o.status }}" id="order-status">{{ o.status_label }}</span>
-        {% if o.ozon_status %}<span class="muted small">Ozon: {{ o.ozon_status }}</span>{% endif %}</p>
+        {% if o.ozon_status %}<span class="muted small">Ozon: {{ o.ozon_status_label }}</span>{% endif %}</p>
       {% if o.product_name %}<p class="small">{{ o.product_name }}</p>{% endif %}
       {% if o.total is not none %}<p class="order-sum">{{ o.total_label }}</p>{% endif %}
       <dl class="kv">

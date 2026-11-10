@@ -18,7 +18,7 @@
   <tbody>
   {% for o in orders %}
   <tr onclick="location='/orders/{{ o.id }}'" class="clickable">
-    <td><a href="/orders/{{ o.id }}">{{ o.title }}</a>{% if o.ozon_status %}<div class="muted small">{{ o.ozon_status }}</div>{% endif %}</td>
+    <td><a href="/orders/{{ o.id }}">{{ o.title }}</a>{% if o.ozon_status %}<div class="muted small">{{ o.ozon_status_label }}</div>{% endif %}</td>
     <td class="small">{{ o.product_name|truncate(70) }}{% if o.offer_id %}<div class="muted">{{ o.offer_id }}</div>{% endif %}</td>
     <td><span class="badge st-{{ o.status }}">{{ o.status_label }}</span></td>
     <td class="num">{{ o.client_photos|length }}{% if o.photos_done %} ✓{% endif %}</td>

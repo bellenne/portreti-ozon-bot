@@ -78,6 +78,15 @@ def price_amount(value) -> float:
     return float(str(value or 0).replace(",", "."))
 
 
+OZON_STATUSES = {
+    "awaiting_registration": "Ожидает регистрации", "acceptance_in_progress": "Идёт приёмка",
+    "awaiting_approve": "Ожидает подтверждения", "awaiting_packaging": "Ожидает упаковки",
+    "awaiting_deliver": "Ожидается отправка", "arbitration": "Арбитраж", "client_arbitration": "Арбитраж клиента",
+    "delivering": "Доставляется", "driver_pickup": "У водителя", "delivered": "Доставлен",
+    "cancelled": "Отменён", "not_accepted": "Не принят на сортировке", "sent_by_seller": "Отправлен продавцом",
+}
+
+
 class Order(Base):
     __tablename__ = "orders"
 
@@ -118,6 +127,10 @@ class Order(Base):
     @property
     def status_label(self) -> str:
         return ORDER_STATUSES.get(self.status, self.status)
+
+    @property
+    def ozon_status_label(self) -> str:
+        return OZON_STATUSES.get(self.ozon_status or "", self.ozon_status or "")
 
     @property
     def total(self) -> float | None:
