@@ -161,9 +161,6 @@ DEFAULTS: dict[str, dict] = {
         "shop_id": 0,                 # ID магазина в MES
         "source": "ozon",
         "item_prefix": "portreti",    # order.item_id = <префикс>-<id заказа бота>
-        # ID материала позиции и статуса заказа в MES (0 — не передавать, MES возьмёт из Настройки → Folio)
-        "material_id": 0,
-        "status_id": 0,
         "timeout": 30,
     },
     "general": {

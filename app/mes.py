@@ -77,9 +77,6 @@ def build_payload(cfg: dict, job) -> dict:
             "width_cm": num(job.width_cm),
             "height_cm": num(job.height_cm),
             "quantity": max(1, int(order.quantity or 1)),
-            # необязательные: материал позиции и статус заказа в MES (иначе — из настроек MES)
-            **({"material_id": int(m["material_id"])} if int(m.get("material_id") or 0) > 0 else {}),
-            **({"status_id": int(m["status_id"])} if int(m.get("status_id") or 0) > 0 else {}),
         },
         "print_file": {
             "id": job.worker_id,  # UUID макета = UUID задания воркера

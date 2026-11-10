@@ -214,8 +214,6 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "shop_id": max(0, _int(form.get("shop_id"), 0)),
             "source": "wb" if g("source") == "wb" else "ozon",
             "item_prefix": re.sub(r"[^\w\-]", "", g("item_prefix")) or "portreti",
-            "material_id": max(0, _int(form.get("material_id"), 0)),
-            "status_id": max(0, _int(form.get("status_id"), 0)),
             "timeout": max(5, _int(form.get("timeout"), 30)),
         }
         if g("token"):
