@@ -615,6 +615,22 @@ def printing_job(order: Order) -> ImageJob | None:
     return None
 
 
+def withdraw_placement(db: Session, placement: Placement, user: User) -> None:
+    """Менеджер снял макет с печати вручную (в MES и в папке производства) — можно печатать другой вариант."""
+    if placement.status in ("mes", "pending"):
+        raise ImageJobError("Размещение ещё выполняется — дождитесь результата")
+    placement.status = "withdrawn"
+    order = placement.job.order
+    if order.approved_job_id == placement.job_id:
+        order.approved_job_id = None
+    if order.status in ("placed", "approved"):
+        order.status = "layout_sent" if placement.job.layout_sent_at else "layout_ready"
+    note_order(db, order, f"↩ {user.display_name}: макет #{placement.job_id} снят с печати вручную"
+                          f"{' (заказ MES #' + placement.mes_order_id + ')' if placement.mes_order_id else ''} — "
+                          "можно отправить в печать другой вариант")
+    db.commit()
+
+
 def mark_approved(db: Session, job: ImageJob, user: User | None, reason: str = "") -> None:
     """Отмечает вариант макета согласованным, не отправляя в печать (например, клиент согласовал не в чате)."""
     if job.status != "completed":

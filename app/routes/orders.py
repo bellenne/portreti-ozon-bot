@@ -135,7 +135,7 @@ def media(att_id: int, user: User = Depends(current_user), db: Session = Depends
     if not path and (att.on_moderation or att.blocked):
         # во время проверки Ozon отдаёт заглушку — не скачиваем и не сохраняем её
         raise HTTPException(404, "Изображение на проверке Ozon" if att.on_moderation else "Ozon не пропустил изображение")
-    if not path and att.url and services.ozon_configured(get_settings(db)):
+    if not path and att.url and not att.download_failed and services.ozon_configured(get_settings(db)):
         ok = services.fetch_attachment(db, get_settings(db), att)
         db.commit()
         if not ok:
@@ -396,6 +396,20 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
             flash(request, f"Макет #{job.id} отмечен согласованным")
         else:
             raise HTTPException(404)
+    except images.ImageJobError as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)
+
+
+@router.post("/orders/{order_id}/placement/{placement_id}/withdraw")
+def placement_withdraw(order_id: int, placement_id: int, request: Request, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    p = db.get(Placement, placement_id)
+    if not p or p.job.order_id != order_id:
+        raise HTTPException(404)
+    try:
+        images.withdraw_placement(db, p, user)
+        flash(request, "Отмечено: макет снят с печати. Теперь можно отправить в печать другой вариант.")
     except images.ImageJobError as e:
         flash(request, str(e), "error")
     return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)

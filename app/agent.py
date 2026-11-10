@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from . import images, schedule, services
 from .llm import LLMClient, LLMError, extract_json
-from .models import Chat, Message, Order
+from .models import Chat, Message, Order, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -548,6 +548,7 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         order.photos_done = decision.photos_done
     if awaiting_layout:
         decision.layout_approval = None  # на этом этапе вопрос о согласовании уже решён
+        decision.extracted = {}  # пожелания после отправки макета — это правки, а не тихая смена анкеты
     if decision.layout_approval is not None:
         order.layout_approval = decision.layout_approval
     chat.processed_upto_id = upto
@@ -728,6 +729,36 @@ _EARLIER_VARIANT = re.compile(r"перв\w*\s+(вариант|макет)|вто
                               r"(вариант|макет)\s*(№|#)?\s*[1-9]\b|самый\s+первый|раньше\s+был\w*\s+лучше", re.I)
 
 
+# Согласование макета — необратимое действие (заказ в MES, файл в печать), поэтому решаем по словам клиента,
+# а не по догадке модели: вопрос или любые пожелания — не согласование.
+_APPROVE_WORDS = re.compile(
+    r"соглас|подходит|устраива|нравит|отличн|замечательн|супер|класс|прекрасн|шикарн|идеальн|печата|в\s+печать|"
+    r"утвержда|вс[её]\s+(хорошо|отлично|супер|ок|верно)|оставляем|^\W*(да|ок|окей|ага|угу|хорошо)\b", re.I)
+_CHANGE_WORDS = re.compile(
+    r"измен|помен|замен|убер|убра|добав|передел|поправ|исправ|светлее|темнее|ярче|бледн|не\s+нрав|не\s+то\b|"
+    r"не\s+подход|друг(ой|ую|ого|ие)\b|цветн|ч[её]рно-?бел|надпис|можно\s+ли|а\s+можно|если\s+можно|нужен|нужна|"
+    r"нужно|хочу|хотел|лучше\s+бы|только\s+(фон|лицо|глаза)|фон\b", re.I)
+_YES_ONLY = re.compile(r"^\W*(да|да,?\s*(всё|все)?\s*верно|верно|подтверждаю|отправляйте|печатайте|ок|окей|согласен|"
+                       r"согласна|согласовано|да,?\s*отправляйте|да,?\s*печатайте)\W*$", re.I)
+CONFIRM_ASK = ("Правильно понимаю, что макет согласован и его можно отправлять в печать? Если всё верно — "
+               "ответьте «да». Если нужны изменения — напишите, что поправить.")
+
+
+def _clear_approval(text: str) -> bool:
+    return "?" not in text and bool(_APPROVE_WORDS.search(text)) and not _CHANGE_WORDS.search(text)
+
+
+def _answers_layout(chat: Chat, new_msgs: list[Message]) -> bool:
+    """Клиент отвечает именно на макет: последнее, что он видел от магазина, — сам макет."""
+    first = min(m.id for m in new_msgs)
+    seen = [m for m in chat.messages if m.id < first and m.is_outgoing and m.send_status != "dry_run"]
+    if not seen:
+        return False
+    last = seen[-1]
+    return any(a.is_image for a in last.attachments) or "макет" in (last.text or "").lower() and "готов" in (
+        last.text or "").lower()
+
+
 def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: Decision,
                    new_msgs: list[Message]) -> None:
     job = order.last_image_job
@@ -745,6 +776,25 @@ def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: D
         handoff(db, cfg, chat, "клиент выбрал не последний вариант макета", notify_client=not decision.reply)
         return
     if decision.layout_accepted:
+        asked = order.approve_asked_at is not None
+        sure = (_YES_ONLY.match(text.strip()) or _clear_approval(text)) if asked else (
+            _clear_approval(text) and _answers_layout(chat, new_msgs))
+        if not sure:
+            if "?" in text or _CHANGE_WORDS.search(text):
+                # вопрос или пожелания — не согласование; в печать не отправляем, отвечает менеджер
+                services.add_note(db, chat, "Бот не принял это за согласование: в сообщении вопрос или пожелания")
+                order.approve_asked_at = None
+                db.commit()
+                handoff(db, cfg, chat, "вопрос или пожелания по отправленному макету")
+                return
+            # непонятно, о макете ли речь — переспрашиваем прямо
+            order.approve_asked_at = utcnow()
+            services.send_text(db, cfg, chat, CONFIRM_ASK, "bot")
+            chat.bot_replies += 1
+            services.add_note(db, chat, "Бот переспросил, можно ли отправлять макет в печать")
+            db.commit()
+            return
+        order.approve_asked_at = None
         text = cfg["images"].get("approved_message") or decision.reply
         if text:
             services.send_text(db, cfg, chat, text, "bot")

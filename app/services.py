@@ -244,7 +244,7 @@ def fetch_attachment(db: Session, cfg: dict, att: Attachment) -> bool:
         att.download_attempts += 1
         att.download_error = str(e)[:500]
         att.retry_at = utcnow() + _retry_delay(att.download_attempts)
-        if att.download_failed:
+        if att.download_attempts == att.MAX_DOWNLOAD_ATTEMPTS:
             chat = att.message.chat
             add_note(db, chat, f"⚠ Не удалось скачать файл из Ozon после {att.download_attempts} попыток: "
                                f"{att.download_error}. Попросите клиента прислать его ещё раз.")

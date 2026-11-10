@@ -57,7 +57,8 @@ def _store_ozon_message(db, chat: Chat, m: dict, cfg: dict) -> Message | None:
                          Message.send_status != "dry_run")
                  .order_by(Message.id).all())
         for loc in local:
-            if (loc.text or "").strip() == (m["text"] or "").strip() or (not m["text"] and loc.attachments):
+            if (" ".join((loc.text or "").split()) == " ".join((m["text"] or "").split())
+                    or (not m["text"] and loc.attachments)):
                 loc.ozon_message_id = m["message_id"]
                 return None
     msg = Message(chat_id=chat.id, ozon_message_id=m["message_id"], author=author, text=m["text"] or "",

@@ -107,6 +107,8 @@ class Order(Base):
     photos_done: Mapped[bool] = mapped_column(Boolean, default=False)
     # какой вариант макета согласован (клиентом в чате или менеджером вручную)
     approved_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # бот переспросил «отправляем в печать?» — ждём явного «да»
+    approve_asked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # ориентация картины по просьбе клиента или менеджера: "" — по фото, portrait | landscape
     orientation: Mapped[str] = mapped_column(String(16), default="")
     # у покупателя один чат на несколько заказов: здесь — отправление, к которому привязан общий чат
@@ -500,4 +502,5 @@ PLACEMENT_STATUSES = {
     "pending": "воркер размещает файлы",
     "finished": "готово",
     "failed": "ошибка размещения",
+    "withdrawn": "снят с печати вручную",
 }
