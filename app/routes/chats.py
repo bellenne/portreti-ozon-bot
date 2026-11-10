@@ -148,6 +148,25 @@ def set_mode(chat_id: int, request: Request, mode: str = Form(...), user: User =
     return RedirectResponse(f"/chats/{chat.id}", status_code=303)
 
 
+@router.post("/{chat_id}/owner")
+def set_owner(chat_id: int, owner: str = Form(...), user: User = Depends(current_user),
+              db: Session = Depends(get_db)):
+    """Переезд: передать чат новому боту или оставить старому."""
+    chat = _get_chat(db, chat_id)
+    if owner not in ("new", "old", ""):
+        raise HTTPException(400)
+    chat.owner = owner
+    if owner == "new":
+        # новый бот начинает с текущего момента: старую переписку задним числом не разбирает
+        chat.processed_upto_id = max((m.id for m in chat.messages), default=0)
+        chat.mode, chat.handoff_reason, chat.needs_attention, chat.bot_replies = "bot", "", False, 0
+    services.add_note(db, chat, f"{user.display_name}: " + {"new": "чат передан новому боту",
+                                                            "old": "чат оставлен старому боту",
+                                                            "": "кто ведёт чат — по дате переезда"}[owner])
+    db.commit()
+    return RedirectResponse(f"/chats/{chat.id}", status_code=303)
+
+
 @router.post("/{chat_id}/resolve")
 def resolve(chat_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     chat = _get_chat(db, chat_id)

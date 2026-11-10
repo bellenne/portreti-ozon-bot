@@ -117,6 +117,9 @@
   <h3>Фото не в пропорциях картины</h3>
   <label class="check"><input type="checkbox" name="proportion_notice_enabled" value="1" {{ 'checked' if b.proportion_notice_enabled }}> Предупреждать клиента, если фото не совпадает по пропорциям с картиной (например, квадратное фото на 30×40)</label>
   <label>Текст (<code>{photo}</code> — «квадратное», <code>{canvas}</code> — «вертикальная», <code>{size}</code> — «30×40 см», <code>{sides}</code> — «сверху и снизу» / «по бокам»)<textarea name="proportion_message" rows="3">{{ b.proportion_message }}</textarea></label>
+  <h3>Переезд со старого бота</h3>
+  <p class="small muted">Заказы, принятые Ozon <b>до</b> этого момента, ведёт старый бот: новый в их чатах молчит, не пишет первым и не напоминает (видны с пометкой «👴 старый бот»). Заказы после — ведёт новый. Отдельный чат можно передать кнопкой «➡ Передать новому боту». Пусто — новый бот ведёт всё.</p>
+  <label>Новый бот ведёт заказы, принятые начиная с <input type="datetime-local" name="takeover_from" value="{{ takeover_local }}"></label>
   <h3>Напоминания молчащим клиентам</h3>
   <p class="small muted">Если бот ждёт от клиента фото или ответы, а клиент молчит, бот напомнит, что осталось сделать (вопросы анкеты). После последнего напоминания чат помечается для менеджера. Клиент ответил — счёт заново.</p>
   <label class="check"><input type="checkbox" name="reminders_enabled" value="1" {{ 'checked' if b.reminders_enabled }}> Напоминать</label>

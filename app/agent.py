@@ -624,7 +624,8 @@ def proportion_notice(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
 
 
 def _bot_active(cfg: dict, chat: Chat) -> bool:
-    return chat.mode == "bot" and (chat.is_test or bool(cfg["bot"].get("enabled")))
+    return (chat.mode == "bot" and (chat.is_test or bool(cfg["bot"].get("enabled")))
+            and not services.legacy_chat(chat, cfg))
 
 
 def _has_unprocessed(chat: Chat) -> bool:

@@ -193,6 +193,8 @@ class Chat(Base):
     bot_errors: Mapped[int] = mapped_column(Integer, default=0)
     # напоминания молчащему клиенту (сбрасываются, когда клиент пишет)
     reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
+    # кто ведёт чат при переезде со старого бота: "" — по дате переезда, new — новый бот, old — старый
+    owner: Mapped[str] = mapped_column(String(8), default="")
     last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

@@ -122,6 +122,8 @@ DEFAULTS: dict[str, dict] = {
         "handle_unknown_product": True,
         "extra_rules": "",
         "ignore_before": "",          # ISO-время включения бота: более старые сообщения не обрабатываются
+        # переезд со старого бота: заказы, принятые Ozon раньше этого момента (UTC, ISO), ведёт старый бот
+        "takeover_from": "",
     },
     "images": {
         "enabled": False,

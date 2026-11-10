@@ -29,12 +29,18 @@
         <h2>{% if chat.is_test %}🧪 Тестовый чат {{ chat.id }}{% elif chat.order and chat.order.posting_number %}<span title="ID чата Ozon: {{ chat.ozon_chat_id }}">Отправление {{ chat.order.posting_number }}</span>{% else %}<span title="ID чата Ozon: {{ chat.ozon_chat_id }}">Чат Ozon · отправление не привязано</span>{% endif %}</h2>
         <div class="muted small">
           Режим: <span class="badge mode-{{ chat.mode }}" id="mode-badge">{{ chat.mode_label }}</span>
+          {% if legacy(chat) %}<span class="badge legacy" title="Заказ принят до переезда — его ведёт старый бот, новый молчит">👴 ведёт старый бот</span>{% endif %}
           {% if chat.handoff_reason %} · {{ chat.handoff_reason }}{% endif %}
           {% if chat.chat_type %} · {{ chat.chat_type }}{% endif %}
         </div>
       </div>
       <div class="head-actions">
-        {% if chat.mode != 'bot' %}
+        {% if legacy(chat) %}
+        <form method="post" action="/chats/{{ chat.id }}/owner" onsubmit="return confirm('Новый бот начнёт вести этот чат с текущего момента. Отключите этот заказ в старом боте, чтобы они не отвечали оба.')"><input type="hidden" name="owner" value="new"><button class="btn small primary">➡ Передать новому боту</button></form>
+        {% elif not chat.is_test and cfg.bot.takeover_from %}
+        <form method="post" action="/chats/{{ chat.id }}/owner"><input type="hidden" name="owner" value="old"><button class="btn small" title="Новый бот перестанет отвечать в этом чате">👴 Оставить старому боту</button></form>
+        {% endif %}
+        {% if chat.mode != 'bot' and not legacy(chat) %}
         <form method="post" action="/chats/{{ chat.id }}/mode"><input type="hidden" name="mode" value="bot"><button class="btn small">🤖 Вернуть боту</button></form>
         {% endif %}
         {% if chat.mode != 'manager' %}

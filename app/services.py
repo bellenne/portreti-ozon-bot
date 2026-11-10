@@ -31,6 +31,25 @@ def ozon_configured(cfg: dict) -> bool:
     return bool(cfg["ozon"].get("client_id") and cfg["ozon"].get("api_key"))
 
 
+# ---------- переезд со старого бота ----------
+
+def legacy_chat(chat: Chat, cfg: dict) -> bool:
+    """True — чат ведёт старый бот (заказ принят до даты переезда), новый бот в нём молчит."""
+    from .ozon import parse_dt
+
+    if chat.is_test or chat.owner == "new":
+        return False
+    if chat.owner == "old":
+        return True
+    cut = parse_dt(cfg["bot"].get("takeover_from"))
+    if not cut:
+        return False
+    order = chat.order
+    if order and order.posting_number:
+        return (order.in_process_at or order.created_at) < cut
+    return (chat.created_at or utcnow()) < cut  # чат ещё не привязан: старый чат — у старого бота
+
+
 # ---------- сообщения ----------
 
 def touch_chat(chat: Chat, msg: Message) -> None:

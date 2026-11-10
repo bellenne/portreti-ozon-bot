@@ -205,3 +205,6 @@ details > summary::-webkit-details-marker { display: none; }
 @media (prefers-color-scheme: dark) { .dry-banner { background: #1d2a44; color: #b8ccf5; } .dry { color: #9fb8ee; } }
 
 .order-sum { font-size: 18px; font-weight: 600; margin: 4px 0; }
+
+.badge.legacy { background: #f3ecdf; color: #7a5a1e; }
+@media (prefers-color-scheme: dark) { .badge.legacy { background: #3a2f1c; color: #e6c88f; } }

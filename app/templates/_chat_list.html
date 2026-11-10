@@ -9,7 +9,7 @@
     {% if c.unread_count %}<span class="unread">{{ c.unread_count }}</span>{% endif %}
   </div>
   <div class="row3">
-    <span class="badge mode-{{ c.mode }}">{{ c.mode_label }}</span>
+    {% if legacy(c) %}<span class="badge legacy">👴 старый бот</span>{% else %}<span class="badge mode-{{ c.mode }}">{{ c.mode_label }}</span>{% endif %}
     {% if c.order %}<span class="badge st-{{ c.order.status }}">{{ c.order.status_label }}</span>{% endif %}
     {% if c.needs_attention %}<span class="badge hot">внимание</span>{% endif %}
   </div>

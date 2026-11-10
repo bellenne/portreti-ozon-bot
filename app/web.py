@@ -35,7 +35,29 @@ def _dry_run() -> bool:
         return bool(get_settings(db)["ozon"].get("dry_run"))
 
 
-templates.env.globals.update(ORDER_STATUSES=ORDER_STATUSES, CHAT_MODES=CHAT_MODES, ROLES=ROLES, dry_run=_dry_run)
+_cfg_cache: dict = {"at": 0.0, "cfg": None}
+
+
+def _cfg() -> dict:
+    """Настройки для шаблонов (кэш на пару секунд — список чатов вызывает это на каждый чат)."""
+    import time
+
+    from .db import SessionLocal
+    from .settings_store import get_settings
+
+    if time.monotonic() - _cfg_cache["at"] > 3 or _cfg_cache["cfg"] is None:
+        with SessionLocal() as db:
+            _cfg_cache["cfg"], _cfg_cache["at"] = get_settings(db), time.monotonic()
+    return _cfg_cache["cfg"]
+
+
+def _legacy(chat) -> bool:
+    from .services import legacy_chat
+    return legacy_chat(chat, _cfg())
+
+
+templates.env.globals.update(ORDER_STATUSES=ORDER_STATUSES, CHAT_MODES=CHAT_MODES, ROLES=ROLES, dry_run=_dry_run,
+                             legacy=_legacy)
 
 
 def render(request: Request, name: str, **ctx):

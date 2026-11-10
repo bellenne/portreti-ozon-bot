@@ -50,6 +50,8 @@ def due(chat: Chat, cfg: dict) -> bool:
     order = chat.order
     if chat.mode != "bot" or not order or order.status not in ("new", "collecting"):
         return False
+    if services.legacy_chat(chat, cfg):
+        return False
     if not (chat.is_test or b.get("enabled")) or (order.ozon_status or "") not in ACTIVE_OZON:
         return False
     if chat.reminders_sent >= int(b.get("reminder_max", 3) or 0):

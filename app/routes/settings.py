@@ -20,6 +20,20 @@ router = APIRouter(prefix="/settings")
 TABS = {"ozon": "Ozon", "llm": "ИИ-модель", "bot": "Бот и анкета", "images": "Воркер изображений", "mes": "MES", "general": "Общие"}
 
 
+def _takeover(value: str, cfg: dict) -> str:
+    """Дата переезда из поля datetime-local (время магазина) → ISO UTC."""
+    from datetime import datetime
+
+    from .. import schedule
+    if not value:
+        return ""
+    try:
+        local = datetime.fromisoformat(value).replace(tzinfo=schedule._tz(cfg))
+    except ValueError:
+        return ""
+    return schedule.to_utc(local).isoformat()
+
+
 def _hours(value: str, default: float = 6) -> float:
     try:
         return max(0.5, float(str(value).replace(",", ".")))
@@ -57,7 +71,15 @@ def settings_page(request: Request, tab: str = "ozon", admin: User = Depends(req
     webhook_url = str(request.base_url).rstrip("/") + "/ozon/push/" + cfg["ozon"]["webhook_token"]
     return render(request, "settings.html", cfg=cfg, tab=tab, tabs=TABS, webhook_url=webhook_url,
                   image_models=IMAGE_MODELS, poll_url=images.poll_url(cfg), worker_seen=images.WORKER_SEEN,
-                  image_problems=images.config_problems(cfg), mes_problems=mes.configured(cfg))
+                  image_problems=images.config_problems(cfg), mes_problems=mes.configured(cfg),
+                  takeover_local=_takeover_local(cfg))
+
+
+def _takeover_local(cfg: dict) -> str:
+    from .. import schedule
+    from ..ozon import parse_dt
+    t = parse_dt(cfg["bot"].get("takeover_from"))
+    return schedule.to_local(cfg, t).strftime("%Y-%m-%dT%H:%M") if t else ""
 
 
 @router.post("/{section}")
@@ -128,6 +150,7 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             # при включении бота старые сообщения не обрабатываем
             "ignore_before": (cur.get("ignore_before") if cur.get("enabled") and b("enabled")
                               else (utcnow().isoformat() if b("enabled") else "")),
+            "takeover_from": _takeover(g("takeover_from"), cfg),
             "shop_name": g("shop_name"),
             "shop_info": g("shop_info"),
             "product_info": g("product_info"),

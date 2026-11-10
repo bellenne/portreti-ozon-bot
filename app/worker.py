@@ -322,7 +322,10 @@ def start_order_chats(cfg: dict, client, limit: int = 30) -> int:
     with SessionLocal() as db:
         orders = (db.query(Order).filter(Order.posting_number.isnot(None), Order.ozon_status.in_(ACTIVE_POSTING),
                                          ~Order.chats.any()).order_by(Order.id.desc()).limit(limit).all())
+        cut = parse_dt(cfg["bot"].get("takeover_from"))
         for order in orders:
+            if cut and (order.in_process_at or order.created_at) < cut:
+                continue  # заказ до переезда ведёт старый бот
             try:
                 chat_id = client.start_chat(order.posting_number, allow_in_dry_run=True)
             except OzonError as e:
@@ -419,6 +422,11 @@ def process_pending(cfg: dict) -> None:
             if chat.last_customer_message_at and now - chat.last_customer_message_at < debounce:
                 continue  # ждём, пока клиент допишет / дошлёт фото
             bot_active = chat.is_test or cfg["bot"].get("enabled")
+            if bot_active and services.legacy_chat(chat, cfg):
+                # заказ до переезда — его ведёт старый бот, новый не вмешивается
+                chat.processed_upto_id = max(m.id for m in chat.messages)
+                db.commit()
+                continue
             if bot_active and not chat.is_test and _before_bot_start(cfg, chat):
                 # переписка до включения бота: не отвечаем задним числом
                 chat.processed_upto_id = max(m.id for m in chat.messages)
