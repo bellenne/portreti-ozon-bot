@@ -78,6 +78,8 @@ async def order_save(order_id: int, request: Request, user: User = Depends(curre
     la = str(form.get("layout_approval", ""))
     order.layout_approval = True if la == "1" else False if la == "0" else None
     order.photos_done = form.get("photos_done") == "1"
+    ori = str(form.get("orientation", ""))
+    order.orientation = ori if ori in ("portrait", "landscape") else ""
     order.manager_notes = str(form.get("manager_notes", "")).strip()
     db.commit()
     flash(request, "Заказ сохранён")

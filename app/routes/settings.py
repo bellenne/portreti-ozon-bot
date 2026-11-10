@@ -140,6 +140,8 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "greeting": g("greeting"),
             "handoff_message": g("handoff_message"),
             "offhours_message": g("offhours_message"),
+            "proportion_notice_enabled": b("proportion_notice_enabled"),
+            "proportion_message": g("proportion_message"),
             "reminders_enabled": b("reminders_enabled"),
             "reminder_after_hours": _hours(g("reminder_after_hours"), 3),
             "reminder_max": max(0, _int(form.get("reminder_max"), 3)),

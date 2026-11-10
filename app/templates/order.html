@@ -30,6 +30,13 @@
           <option value="0" {{ 'selected' if order.layout_approval == false }}>не нужно</option>
         </select>
       </label>
+      <label>Ориентация картины
+        <select name="orientation">
+          <option value="" {{ 'selected' if not order.orientation }}>по фото</option>
+          <option value="portrait" {{ 'selected' if order.orientation == 'portrait' }}>вертикальная</option>
+          <option value="landscape" {{ 'selected' if order.orientation == 'landscape' }}>горизонтальная</option>
+        </select>
+      </label>
       <label>Статус
         <select name="status">
           {% for k, v in ORDER_STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if order.status == k }}>{{ v }}</option>{% endfor %}

@@ -163,6 +163,15 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
     approval += (", если клиент не ответит — макет автоматически уходит в печать." if im.get("auto_print_on_timeout")
                  else ".")
     lines.append(approval)
+    try:
+        cw, ch_, ori = images.oriented_size(order, cfg)
+        shape = {"square": "квадратное", "landscape": "горизонтальное", "portrait": "вертикальное"}.get(ori)
+        lines.append(f"Картина: {'вертикальная' if ch_ > cw else 'горизонтальная'} {cw:g}×{ch_:g} см"
+                     + (f", фото клиента {shape}" if shape else "")
+                     + ". Клиент может выбрать вертикальную или горизонтальную картину того же размера; если "
+                     "пропорции фото не совпадают с картиной, края фона аккуратно дорисовываются без растягивания.")
+    except Exception:  # noqa: BLE001
+        pass
     lines.append(f"Менеджер работает {work}. Сейчас " + ("рабочее время." if schedule.is_work_time(cfg) else
                  f"нерабочее время, менеджер ответит {schedule.manager_back_text(cfg)}."))
     lines.append("")
@@ -464,6 +473,11 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
                 att.order = order
             if att.is_image or att.on_moderation or att.blocked:
                 att.is_client_photo = True
+    want = _orientation_request(" ".join(m.text or "" for m in new_msgs))
+    if want and want != order.orientation:
+        order.orientation = want
+        services.add_note(db, chat, f"🔄 Клиент просит {'вертикальную' if want == 'portrait' else 'горизонтальную'}"
+                                    " картину")
     db.commit()
     db.refresh(order)  # актуальный список фото
 
@@ -558,6 +572,7 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         services.send_text(db, cfg, chat, decision.reply, "bot")
         chat.bot_replies += 1
     db.commit()
+    proportion_notice(db, cfg, chat, order)
 
 
 def _complete(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
@@ -570,7 +585,42 @@ def _complete(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
     services.send_text(db, cfg, chat, text.replace("{summary}", services.order_summary(order, cfg)), "bot")
     chat.bot_replies += 1
     db.commit()
+    proportion_notice(db, cfg, chat, order)
     _auto_generate(db, cfg, chat, order)
+
+
+_PORTRAIT = re.compile(r"вертикал|книжн", re.I)
+_LANDSCAPE = re.compile(r"горизонтал|альбомн", re.I)
+
+
+def _orientation_request(text: str) -> str:
+    """«сделайте вертикально» → portrait, «горизонтально» → landscape (берём последнее упоминание)."""
+    last = ""
+    for m in re.finditer(r"вертикал\w*|книжн\w*|горизонтал\w*|альбомн\w*", text or "", re.I):
+        last = "portrait" if _PORTRAIT.match(m.group(0)) else "landscape"
+    return last
+
+
+def proportion_notice(db: Session, cfg: dict, chat: Chat, order: Order) -> None:
+    """Один раз (на каждое сочетание фото и холста) говорим клиенту, что края будут дорисованы."""
+    bot = cfg["bot"]
+    if not bot.get("proportion_notice_enabled", True) or not bot.get("proportion_message"):
+        return
+    try:
+        info = images.proportion_mismatch(order, cfg)
+    except Exception:  # noqa: BLE001
+        log.exception("Не удалось проверить пропорции фото")
+        return
+    if not info or order.proportion_notice == info["key"]:
+        return
+    text = bot["proportion_message"]
+    for k in ("photo", "canvas", "size", "sides"):
+        text = text.replace("{" + k + "}", info[k])
+    services.send_text(db, cfg, chat, text, "bot")
+    services.add_note(db, chat, f"📐 Фото {info['photo']}, картина {info['canvas']} {info['size']} — клиента "
+                                "предупредили, что края будут дорисованы")
+    order.proportion_notice = info["key"]
+    db.commit()
 
 
 def _bot_active(cfg: dict, chat: Chat) -> bool:
@@ -591,9 +641,11 @@ def photos_settled(db: Session, cfg: dict, chat: Chat | None) -> None:
         return
     if not services.missing_items(order, cfg):
         _complete(db, cfg, chat, order)
-    elif chat.handoff_reason.startswith("ждём фото"):
+        return
+    if chat.handoff_reason.startswith("ждём фото"):
         chat.handoff_reason = ""
         db.commit()
+    proportion_notice(db, cfg, chat, order)  # фото пришло позже ответа бота
 
 
 def photos_blocked(db: Session, cfg: dict, chat: Chat | None, count: int) -> None:

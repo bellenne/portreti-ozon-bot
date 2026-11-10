@@ -80,8 +80,8 @@ def size_for_order(order: Order, cfg: dict) -> tuple[float, float]:
     return parse_size(im.get("default_size", "")) or (30.0, 40.0)
 
 
-def photo_orientation(path) -> str | None:
-    """landscape / portrait / square с учётом EXIF-поворота (телефоны часто пишут кадр «лёжа»)."""
+def photo_size(path) -> tuple[int, int] | None:
+    """Ширина и высота фото с учётом EXIF-поворота (телефоны часто пишут кадр «лёжа»)."""
     try:
         from PIL import Image
         with Image.open(path) as im:
@@ -90,6 +90,15 @@ def photo_orientation(path) -> str | None:
                 w, h = h, w
     except Exception:  # noqa: BLE001 — HEIC без плагина, битый файл и т.п.
         return None
+    return (w, h) if w and h else None
+
+
+def photo_orientation(path) -> str | None:
+    """landscape / portrait / square."""
+    size = photo_size(path)
+    if not size:
+        return None
+    w, h = size
     if abs(w - h) <= 0.03 * max(w, h):
         return "square"
     return "landscape" if w > h else "portrait"
@@ -104,9 +113,31 @@ def oriented_size(order: Order, cfg: dict, photos: list | None = None) -> tuple[
     photos = usable_photos(order) if photos is None else photos
     path = services.attachment_path(photos[0]) if photos else None
     ori = photo_orientation(path) if path else None
-    if (ori == "landscape" and w < h) or (ori == "portrait" and w > h):
+    want = order.orientation or ori  # просьба клиента/менеджера важнее формы фото
+    if (want == "landscape" and w < h) or (want == "portrait" and w > h):
         w, h = h, w
     return w, h, ori or ""
+
+
+def proportion_mismatch(order: Order, cfg: dict) -> dict | None:
+    """Фото и холст разных пропорций (квадратное фото на 30×40 и т.п.) — что и где будет дорисовано."""
+    photos = usable_photos(order)
+    path = services.attachment_path(photos[0]) if photos else None
+    size = photo_size(path) if path else None
+    if not size:
+        return None
+    w, h, ori = oriented_size(order, cfg, photos)
+    photo_ratio, canvas_ratio = size[0] / size[1], w / h
+    if abs(photo_ratio - canvas_ratio) / canvas_ratio < 0.12:  # 3:4 на 30×40 и т.п. — подходит
+        return None
+    return {
+        "key": f"{photos[0].id}:{w:g}x{h:g}",
+        "photo": {"square": "квадратное", "landscape": "горизонтальное", "portrait": "вертикальное"}.get(ori, ""),
+        "canvas": "вертикальная" if h > w else "горизонтальная" if w > h else "квадратная",
+        "size": f"{w:g}×{h:g} см",
+        # фото шире холста → не хватает высоты → дорисовываем сверху и снизу
+        "sides": "сверху и снизу" if photo_ratio > canvas_ratio else "по бокам",
+    }
 
 
 PROMPT_LIMIT = 4000  # ограничение воркера на длину инструкции

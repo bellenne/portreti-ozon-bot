@@ -98,6 +98,10 @@ class Order(Base):
     photos_done: Mapped[bool] = mapped_column(Boolean, default=False)
     # какой вариант макета согласован (клиентом в чате или менеджером вручную)
     approved_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ориентация картины по просьбе клиента или менеджера: "" — по фото, portrait | landscape
+    orientation: Mapped[str] = mapped_column(String(16), default="")
+    # о каком сочетании «фото + холст» клиента уже предупредили, что пропорции будут подогнаны
+    proportion_notice: Mapped[str] = mapped_column(String(64), default="")
     layout_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     manager_notes: Mapped[str] = mapped_column(Text, default="")
     is_test: Mapped[bool] = mapped_column(Boolean, default=False)

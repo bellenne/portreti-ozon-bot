@@ -114,6 +114,9 @@
   <label>Сообщение при передаче менеджеру<textarea name="handoff_message" rows="2">{{ b.handoff_message }}</textarea></label>
   <label>То же в нерабочее время и выходные (<code>{now}</code> — «Рабочий день менеджера закончился» / «Сегодня у менеджера выходной», <code>{schedule}</code> — график, <code>{when}</code> — «завтра с 9:00»)<textarea name="offhours_message" rows="2">{{ b.offhours_message }}</textarea></label>
   <label>Сообщение, когда всё собрано (<code>{summary}</code> — список собранных данных)<textarea name="complete_message" rows="3">{{ b.complete_message }}</textarea></label>
+  <h3>Фото не в пропорциях картины</h3>
+  <label class="check"><input type="checkbox" name="proportion_notice_enabled" value="1" {{ 'checked' if b.proportion_notice_enabled }}> Предупреждать клиента, если фото не совпадает по пропорциям с картиной (например, квадратное фото на 30×40)</label>
+  <label>Текст (<code>{photo}</code> — «квадратное», <code>{canvas}</code> — «вертикальная», <code>{size}</code> — «30×40 см», <code>{sides}</code> — «сверху и снизу» / «по бокам»)<textarea name="proportion_message" rows="3">{{ b.proportion_message }}</textarea></label>
   <h3>Напоминания молчащим клиентам</h3>
   <p class="small muted">Если бот ждёт от клиента фото или ответы, а клиент молчит, бот напомнит, что осталось сделать (вопросы анкеты). После последнего напоминания чат помечается для менеджера. Клиент ответил — счёт заново.</p>
   <label class="check"><input type="checkbox" name="reminders_enabled" value="1" {{ 'checked' if b.reminders_enabled }}> Напоминать</label>
