@@ -135,7 +135,13 @@
         <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img class="preview" src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
         {% if job.layout_sent_at %}<p class="small muted">Отправлен клиенту {{ job.layout_sent_at|dt }}{% if job.approval_deadline %} · срок согласования до {{ job.approval_deadline|dt }}{% endif %}</p>{% endif %}
         {% if order.approved_job_id == job.id %}<p class="small"><span class="badge st-ready">✅ согласован</span></p>{% endif %}
-        {% if job.status == 'completed' and not printing_job %}
+        {% if job.status == 'completed' and mes_named and not (printing_job and printing_job.id == job.id) %}
+        <div class="actions">
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/replace-print"
+                onsubmit="return confirm('Отправить макет #{{ job.id }} в печать под именем из заказа MES #{{ mes_named.mes_order_id }}?\n\nНовый заказ в MES не создаётся. Сначала удалите из папки печати старый файл:\n{{ mes_named.files|map(attribute='filename')|join(', ') }}\n\nВоркер не перезаписывает файлы — если старый файл на месте, размещение не пройдёт.')">
+            <button class="btn small primary">🔁 В печать под имя из MES #{{ mes_named.mes_order_id }}</button></form>
+        </div>
+        {% elif job.status == 'completed' and not printing_job %}
         <div class="actions">
           {% if order.approved_job_id != job.id %}
           <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/approve"><button class="btn small" title="Клиент согласовал этот вариант (в печать не отправляется)">✅ Согласован</button></form>

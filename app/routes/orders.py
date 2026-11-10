@@ -66,7 +66,7 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
                   correction_base=images.correction_base(order), corrections_used=images.corrections_used(order),
-                  printing_job=images.printing_job(order))
+                  printing_job=images.printing_job(order), mes_named=images.mes_named_placement(order))
 
 
 @router.post("/orders/{order_id}")
@@ -392,6 +392,9 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
         elif action == "place":
             images.approve_and_place(db, cfg, job, user, "вручную")
             flash(request, f"Макет #{job.id} отправлен в печать")
+        elif action == "replace-print":
+            images.place_with_mes_names(db, cfg, job, user)
+            flash(request, f"Макет #{job.id} отправлен в печать под именем из MES")
         elif action == "approve":
             images.mark_approved(db, job, user, "вручную")
             flash(request, f"Макет #{job.id} отмечен согласованным")

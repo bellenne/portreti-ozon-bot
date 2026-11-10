@@ -657,6 +657,50 @@ def printing_job(order: Order) -> ImageJob | None:
     return None
 
 
+def mes_named_placement(order: Order) -> Placement | None:
+    """Последнее размещение заказа с именами файлов от MES (заказ в MES уже создан)."""
+    found = [p for j in order.image_jobs for p in j.placements
+             if p.files and p.mes_order_id and p.status in ("finished", "failed", "withdrawn")]
+    return max(found, key=lambda p: p.id) if found else None
+
+
+def place_with_mes_names(db: Session, cfg: dict, job: ImageJob, user: User | None) -> Placement:
+    """Отправить в печать макет job под теми же именами, что уже выдал MES по этому заказу.
+
+    Новый заказ в MES не создаётся (повтор с другим макетом MES отклонил бы как конфликт). Прежнее размещение
+    помечается снятым; старый файл в папке печати нужно удалить — воркер не перезаписывает файлы.
+    """
+    order = job.order
+    old = mes_named_placement(order)
+    if not old:
+        raise ImageJobError("По заказу ещё нет имён файлов от MES — используйте обычную отправку в печать")
+    if job.status != "completed" or not job.print_file:
+        raise ImageJobError("Нет готового печатного файла")
+    if not job.claimed_by:
+        raise ImageJobError("Неизвестно, какой воркер делал макет")
+    busy = [p for j in order.image_jobs for p in j.placements if p.status in ("mes", "pending")]
+    if busy:
+        raise ImageJobError("Размещение уже выполняется — дождитесь результата")
+    if old.status != "withdrawn":
+        old.status = "withdrawn"
+    files = [{k: f[k] for k in ("serial", "instance_code", "layout_key", "filename") if k in f}
+             | {"status": "pending", **({"mes_serial": f["mes_serial"]} if "mes_serial" in f else {})}
+             for f in old.files]
+    placement = Placement(job_id=job.id, operation_id=str(uuid.uuid4()), claim_token=str(uuid.uuid4()),
+                          layout_version=f"job-{job.id}-mes-{old.mes_order_id}", worker_instance_id=job.claimed_by,
+                          files=files, pending_serials=[f["serial"] for f in files], status="pending",
+                          mes_order_id=old.mes_order_id)
+    db.add(placement)
+    order.status = "approved"
+    order.approved_job_id = job.id
+    who = user.display_name if user else "бот"
+    note_order(db, order, f"🔁 {who}: в печать макет #{job.id} под именами заказа MES #{old.mes_order_id} "
+                          f"(вместо макета #{old.job_id}): " + ", ".join(f["filename"] for f in files)
+                          + ". Старый файл с этим именем должен быть удалён из папки печати.")
+    db.commit()
+    return placement
+
+
 def withdraw_placement(db: Session, placement: Placement, user: User) -> None:
     """Менеджер снял макет с печати вручную (в MES и в папке производства) — можно печатать другой вариант."""
     if placement.status in ("mes", "pending"):
