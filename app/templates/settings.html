@@ -232,6 +232,11 @@
   <label>Префикс ID позиции (<code>item_id = &lt;префикс&gt;-&lt;номер заказа бота&gt;</code>)
     <input name="item_prefix" value="{{ m.item_prefix }}"></label>
   <p class="muted small">Не меняйте префикс после запуска: MES отличает позиции по <code>shop_id + item_id</code>, и смена префикса даст 409 при повторной отправке заказа.</p>
+  <div class="row">
+    <label>ID материала позиции в MES <input type="number" name="material_id" value="{{ m.material_id or '' }}" min="1" placeholder="не передавать"></label>
+    <label>ID статуса заказа в MES <input type="number" name="status_id" value="{{ m.status_id or '' }}" min="1" placeholder="не передавать"></label>
+  </div>
+  <p class="muted small">Передаются в запросе как <code>order.material_id</code> и <code>order.status_id</code>. Пусто — MES берёт материал и начальный статус из своих настроек (MES → Настройки → Folio). Чтобы значения отсюда применялись, MES должен принимать эти поля.</p>
   <div class="actions"><button class="btn primary">Сохранить</button></div>
 </form>
 
