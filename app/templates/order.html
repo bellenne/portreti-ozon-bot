@@ -213,7 +213,8 @@
             <label>Модель <select name="model">{% for k, v in image_models.items() %}<option value="{{ k }}" {{ 'selected' if cfg.images.model == k }}>{{ v }}</option>{% endfor %}</select></label>
             <label>Промпт <select name="prompt_mode"><option value="direct" {{ 'selected' if cfg.images.prompt_mode == 'direct' }}>прямой</option><option value="vision" {{ 'selected' if cfg.images.prompt_mode == 'vision' }}>vision</option></select></label>
           </div>
-          <label class="check"><input type="checkbox" name="skip_generation" value="1"> Фото годится для печати как есть (без платной генерации)</label>
+          <label class="check"><input type="checkbox" name="skip_generation" value="1" {{ 'checked' if as_is[0] }}> Фото годится для печати как есть (без платной генерации)</label>
+          <p class="small {{ 'ok-text' if as_is[0] else 'muted' }}">{{ '✅ ' if as_is[0] else 'Как есть нельзя: ' }}{{ as_is[1] }}</p>
           <button class="btn primary">Поставить в очередь</button>
         </form>
       </details>

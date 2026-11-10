@@ -149,6 +149,41 @@ def proportion_mismatch(order: Order, cfg: dict) -> dict | None:
     }
 
 
+def layout_px(cm: float) -> int:
+    """Размер видимой части макета в пикселях — как считает воркер (150 dpi)."""
+    return round(cm / 2.54 * 150)
+
+
+def as_is_check(order: Order, cfg: dict, refs: list | None = None) -> tuple[bool, str]:
+    """Можно ли сделать макет из фото «как есть», без нейросети. Возвращает (да/нет, пояснение)."""
+    im = cfg["images"]
+    from .wishes import is_no_change
+    if not is_no_change(wish_text(order, cfg)):
+        return False, "у клиента есть пожелания — нужна обработка"
+    photos = usable_photos(order) if refs is None else refs
+    if len(photos) != 1:
+        return False, f"фото для макета: {len(photos)}, «как есть» — только по одному фото"
+    first = photos[0]
+    path = (services.attachment_path(first) if not isinstance(first, str) else None)
+    if path is None and isinstance(first, str):
+        return False, "выбрано не фото клиента"
+    size = photo_size(path) if path else None
+    if not size:
+        return False, "не удалось прочитать размер фото"
+    pw, ph = size
+    w_cm, h_cm, _ = oriented_size(order, cfg, [first] if not isinstance(first, str) else [])
+    lw, lh = layout_px(w_cm), layout_px(h_cm)
+    crop = 1 - min(pw / ph, lw / lh) / max(pw / ph, lw / lh)
+    if crop * 100 > float(im.get("as_is_max_crop", 8) or 8):
+        return False, f"пропорции фото {pw}×{ph} не совпадают с картиной {w_cm:g}×{h_cm:g} (пришлось бы обрезать {crop:.0%})"
+    max_up = float(im.get("as_is_layout_px", 3500) or 3500) / float(im.get("as_is_photo_px", 2500) or 2500)
+    scale = max(lw / pw, lh / ph)
+    if scale > max_up:
+        return False, (f"разрешения мало: фото {pw}×{ph}, макет {lw}×{lh} px — увеличение в {scale:.2f} раза "
+                       f"(допустимо до {max_up:.2f})")
+    return True, f"фото {pw}×{ph} px годится для {w_cm:g}×{h_cm:g} см ({lw}×{lh} px) без изменений"
+
+
 PROMPT_LIMIT = 4000  # ограничение воркера на длину инструкции
 
 
@@ -260,7 +295,7 @@ def default_inputs(order: Order) -> list[str]:
 
 def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *, prompt: str | None = None,
                width_cm: float | None = None, height_cm: float | None = None, model: str | None = None,
-               prompt_mode: str | None = None, skip_generation: bool = False,
+               prompt_mode: str | None = None, skip_generation: bool | None = None,
                instruction: tuple[str, str] | None = None, inputs: list[str] | None = None) -> ImageJob:
     if problems := config_problems(cfg):
         raise ImageJobError("Воркер изображений не настроен: " + "; ".join(problems))
@@ -276,6 +311,12 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
                             else "Выбранные изображения недоступны — выберите другие")
     photos = refs
     w, h, orientation = oriented_size(order, cfg, [], first_path=ref_path(db, order, refs[0]))
+    as_is_note = ""
+    if skip_generation is None:  # бот решает сам: хорошее фото без пожеланий — без платной генерации
+        skip_generation = False
+        if cfg["images"].get("auto_as_is", True) and inputs is None:
+            ok, why = as_is_check(order, cfg)
+            skip_generation, as_is_note = ok, (why if ok else "")
     if prompt is None:
         # пожелания из анкеты → понятная инструкция для нейросети («как на фото» → «ничего не менять…»)
         instruction = instruction or wishes.to_instruction(cfg, wish_text(order, cfg))
@@ -304,7 +345,8 @@ def create_job(db: Session, order: Order, cfg: dict, user: User | None = None, *
     db.flush()
     turned = {"landscape": ", фото горизонтальное", "portrait": ", фото вертикальное"}.get(orientation, "")
     note_order(db, order, f"🎨 Задание #{job.id} на макет поставлено в очередь воркера "
-                          f"({job.width_cm:g}×{job.height_cm:g} см{turned}, фото: {len(photos)})")
+                          f"({job.width_cm:g}×{job.height_cm:g} см{turned}, фото: {len(photos)})"
+                          + (f" — как есть, без генерации: {as_is_note}" if as_is_note else ""))
     db.commit()
     return job
 

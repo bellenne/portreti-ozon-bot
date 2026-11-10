@@ -59,6 +59,7 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
     w, h, orientation = images.oriented_size(order, cfg)
     return render(request, "order.html", order=order, cfg=cfg, missing=services.missing_items(order, cfg),
                   chats=services.order_chats(db, order), default_inputs=images.default_inputs(order),
+                  as_is=images.as_is_check(order, cfg),
                   other_files=other_files, default_wishes=wishes.quick(images.wish_text(order, cfg)),
                   default_w=w, default_h=h,
                   photo_orientation=orientation,
