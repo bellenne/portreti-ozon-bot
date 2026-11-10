@@ -14,7 +14,7 @@
       </div>
       <form method="post" action="/chats/prefs" class="small hide-done">
         <input type="hidden" name="back" value="{{ request.url.path }}?f={{ f }}&q={{ q|urlencode }}">
-        <label class="check"><input type="checkbox" name="hide_finished" value="1" onchange="this.form.submit()" {{ 'checked' if request.session.get('hide_finished') }}> Скрыть все готовые и отменённые (даже если клиент написал)</label>
+        <label class="check"><input type="checkbox" name="hide_finished" value="1" onchange="this.form.submit()" {{ 'checked' if request.session.get('hide_finished') }}> Скрыть готовые, отменённые и «Файл в производстве» (даже если клиент написал)</label>
       </form>
       <div class="list-actions">
         <form method="post" action="/chats/test/new"><button class="btn small">🧪 Новый тестовый чат</button></form>

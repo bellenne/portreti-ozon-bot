@@ -30,6 +30,7 @@ def _chat_query(db: Session, f: str, q: str, hide_finished: bool = False):
     Тестовые, чаты о других товарах, служебные и без отправления — отдельными фильтрами."""
     query = db.query(Chat).outerjoin(Order, Chat.order_id == Order.id)
     portrait = (Chat.source == "ozon") & (Order.posting_number.isnot(None) | (Chat.product_kind == "portrait"))
+    hidden = (FINISHED | (Order.status == "placed")) if hide_finished else FINISHED  # галочка: и «в производстве»
     if f == "test":
         query = query.filter(Chat.source == "test")
     elif f == "other":
@@ -37,10 +38,10 @@ def _chat_query(db: Session, f: str, q: str, hide_finished: bool = False):
     elif f == "unlinked":
         query = query.filter(Chat.source == "ozon", ~portrait, Chat.product_kind != "other", BUYER)
     elif f == "finished":
-        query = query.filter(portrait, FINISHED)
+        query = query.filter(portrait, hidden)
     elif not q:  # поиск ищет по всем чатам
         # готовые и отменённые скрываем, но если клиент написал и нужен ответ — показываем
-        query = query.filter(portrait, ~FINISHED if hide_finished else (~FINISHED | Chat.needs_attention.is_(True)))
+        query = query.filter(portrait, ~hidden if hide_finished else (~FINISHED | Chat.needs_attention.is_(True)))
     if f == "attention":
         query = query.filter(Chat.needs_attention.is_(True))
     elif f in ("bot", "manager"):
