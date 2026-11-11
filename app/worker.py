@@ -253,8 +253,13 @@ def product_filter(cfg: dict) -> set[str]:
 def _product_matches(products: list[dict], flt: set[str]) -> bool:
     if not flt:
         return True
+    # артикул без суффикса размера тоже наш: в фильтре «ПРТ-001_40x60», а в Ozon товар «ПРТ-001» (и наоборот)
+    bases = {f.split("_", 1)[0] for f in flt}
     for p in products:
-        if norm_article(p.get("sku")) in flt or norm_article(p.get("offer_id")) in flt:
+        offer = norm_article(p.get("offer_id"))
+        if norm_article(p.get("sku")) in flt or offer in flt:
+            return True
+        if offer and (offer in bases or offer.split("_", 1)[0] in flt):
             return True
     return False
 
