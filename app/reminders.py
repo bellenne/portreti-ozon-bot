@@ -33,8 +33,6 @@ def client_todo(order: Order, cfg: dict) -> list[str]:
     for f in bot.get("fields", []):
         if f.get("required") and not services.field_filled((order.details or {}).get(f["key"])):
             todo.append(f.get("question") or f["label"])
-    if bot.get("ask_layout_approval", True) and order.layout_approval is None:
-        todo.append("Нужно ли перед печатью согласовать с вами макет?")
     return todo
 
 

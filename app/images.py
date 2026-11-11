@@ -566,9 +566,7 @@ def after_layout_ready(db: Session, cfg: dict, job: ImageJob) -> None:
     im = cfg["images"]
     order = job.order
     try:
-        if order.layout_approval is False and im.get("auto_place_without_approval"):
-            approve_and_place(db, cfg, job, None, "согласование не требуется")
-        elif im.get("auto_send_layout") and order.layout_approval is not False:
+        if im.get("auto_send_layout"):  # согласование обязательно: в печать только после ответа клиента или срока
             send_layout(db, cfg, job, None)
     except ImageJobError as e:
         note_order(db, order, f"⚠ {e}", attention=True)

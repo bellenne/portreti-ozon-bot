@@ -30,14 +30,6 @@ _AS_IS_VALUE = re.compile(r"как на (фото|оригинал)|как ес�
 # «пожеланий нет»
 _NO_WISHES = re.compile(r"пожелани\w*\s+(больше\s+)?нет|без\s+пожелани|больше\s+ничего|ничего\s+(больше\s+)?не\s+нужно|"
                         r"нет\s+пожелани|других\s+пожелани\w*\s+нет|больше\s+нет", re.I)
-# согласование макета — решаем по словам клиента, а не по догадке модели
-_APPROVAL_NO = re.compile(r"без\s+согласовани|макет\w*\s+не\s+(нуж|надо|обязат)|не\s+(нуж\w*|надо)\s+(согласов|макет|присыла)|"
-                          r"сразу\s+(в\s+)?печат|без\s+макета|согласовыв\w*\s+не\s+(нуж|надо)|не\s+буду\s+согласов", re.I)
-_APPROVAL_YES = re.compile(r"посмотр\w*\s+(на\s+)?(готов\w*\s+)?макет|макет\w*\s+(хочу|хотел\w*|нуж\w*|посмотр|покаж)|"
-                           r"(хочу|хотел\w*|прошу|нужно|надо|давайте)\s+(\w+\s+)?(согласова|посмотр\w*\s+макет)|"
-                           r"согласуйте|покажите\s+макет|предварительн\w*\s+(просмотр|посмотр|показ|согласов)|"
-                           r"с\s+согласованием|согласова\w*\s+(со\s+мной|макет)|пришлите\s+макет", re.I)
-_APPROVAL_TOPIC = re.compile(r"макет|согласов|эскиз|печат", re.I)
 # отмена, возврат, жалоба — всегда к менеджеру
 _CANCEL = re.compile(r"отмен|возврат|верн\w*\s+(мне\s+)?(деньг|средств|оплат)|жалоб|претензи|обман|мошен", re.I)
 # ссылки (кроме файлов Ozon) бот открыть не может
@@ -216,10 +208,6 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
             mark = "обязательно" if f.get("required") else "необязательно, спроси один раз, «нет» — тоже ответ"
             lines.append(f"   - {f['key']} — {f['question']} ({mark}) — "
                          f"{val if services.field_filled(val) else 'НЕ ЗАПОЛНЕНО'}")
-        if bot.get("ask_layout_approval", True):
-            la = order.layout_approval
-            la_text = "НЕ ИЗВЕСТНО" if la is None else ("да" if la else "нет")
-            lines.append(f"3. Нужно ли перед изготовлением согласовать с клиентом макет (эскиз): {la_text}.")
         missing = services.missing_items(order, cfg)
         if missing:
             lines.append("Ещё не собрано: " + "; ".join(missing) + ".")
@@ -228,8 +216,10 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
     lines += [
         "ПРАВИЛА:",
         "- Пиши по-русски, коротко и дружелюбно (1–3 предложения). Задавай не больше 1–2 вопросов за раз.",
-        "- Не переспрашивай то, что уже заполнено. Сначала попроси фото, потом задавай вопросы анкеты, "
-        "в конце спроси про согласование макета.",
+        "- Не переспрашивай то, что уже заполнено. Сначала попроси фото, потом задавай вопросы анкеты.",
+        "- Согласование макета обязательно для каждого заказа: готовый макет всегда присылаем сюда в чат на проверку. "
+        "НЕ спрашивай, нужно ли согласование. Если клиент просит без согласования или «сразу в печать» — вежливо "
+        "объясни, что макет всё равно пришлём на проверку перед печатью, это быстро.",
         ("- Фото клиент присылает прямо в этот чат. Когда фото пришли, уточни, все ли это фото. "
          "photos_done=true ставь только когда клиент подтвердил, что больше фото не будет."
          if bot.get("confirm_all_photos") else
@@ -284,9 +274,9 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         "",
         "Ответь ТОЛЬКО JSON-объектом без пояснений, строго такого вида:",
         '{"reply": "текст ответа клиенту", "extracted": {' + slots + '}, "photos_done": null, '
-        '"layout_approval": null, "handoff": false, "handoff_reason": ""}',
+        '"handoff": false, "handoff_reason": ""}',
         "В extracted замени null на значение только для полей, на которые клиент ответил в новых сообщениях.",
-        "photos_done и layout_approval: true, false или null (если клиент об этом не сказал).",
+        "photos_done: true, false или null (если клиент об этом не сказал).",
     ]
     if awaiting_layout:
         lines.append('Дополнительно добавь в JSON поля "layout_accepted": true|false|null и "layout_changes": "".')
@@ -400,26 +390,6 @@ def _discretion_fallback(chat: Chat, new_msgs: list[Message], fields: list[dict]
 
 _MORE_PHOTOS = re.compile(r"(ещ[её]|сейчас|потом|позже)\s+(\w+\s+)?(фото|пришл|отправл|скин)|не\s+все\s+фото|"
                           r"ещ[её]\s+(одн|пар|нескольк)", re.I)
-
-
-def _approval_from_text(chat: Chat, new_msgs: list[Message], llm_value: bool | None) -> bool | None:
-    """Нужно ли согласование макета — по словам клиента.
-
-    Явные фразы («посмотреть макет», «без согласования») решают сами; ответ модели принимается,
-    только если клиент говорил о макете или отвечал на вопрос о нём (иначе модель часто гадает).
-    """
-    text = " ".join(m.text or "" for m in new_msgs)
-    if _APPROVAL_NO.search(text):
-        return False
-    if _APPROVAL_YES.search(text):
-        return True
-    if llm_value is None:
-        return None
-    first_new = min(m.id for m in new_msgs)
-    asked = [m for m in chat.messages if m.id < first_new and m.is_outgoing]
-    if _APPROVAL_TOPIC.search(text) or (asked and _APPROVAL_TOPIC.search(asked[-1].text or "")):
-        return llm_value
-    return None
 
 
 def _no_wishes_fallback(new_msgs: list[Message], fields: list[dict], details: dict, extracted: dict) -> dict:
@@ -543,7 +513,7 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
         decision.photos_done = None  # модель решила за клиента — ждём явного подтверждения
     if decision.photos_done is False and not _MORE_PHOTOS.search(" ".join(m.text or "" for m in new_msgs)):
         decision.photos_done = None  # «ещё не все фото» клиент не говорил
-    decision.layout_approval = _approval_from_text(chat, new_msgs, decision.layout_approval)
+    decision.layout_approval = None  # согласование обязательно всегда — слова клиента о нём не меняют заказ
     if decision.photos_done is not None and services.photos_count(order) > 0:
         order.photos_done = decision.photos_done
     if awaiting_layout:

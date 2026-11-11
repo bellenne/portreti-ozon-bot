@@ -84,7 +84,6 @@ DEFAULTS: dict[str, dict] = {
         "min_photos": 1,
         "confirm_all_photos": False,  # спрашивать «это все фото?» и ждать подтверждения (тормозит заказы)
         "fields": DEFAULT_FIELDS,
-        "ask_layout_approval": True,
         "debounce_seconds": 15,
         "max_bot_replies": 40,
         "handoff_keywords": ["менеджер", "оператор", "живой человек", "позовите человека", "жалоба",
@@ -151,7 +150,6 @@ DEFAULTS: dict[str, dict] = {
         "default_size": "30x40",
         "auto_generate": True,        # ставить в генерацию, когда бот собрал данные
         "auto_send_layout": False,    # отправлять макет клиенту без проверки менеджером
-        "auto_place_without_approval": False,  # сразу в печать, если согласование не нужно
         # {hours} — часы на согласование, {deadline} — срок («завтра до 12:00»), {schedule} — рабочее время
         "layout_message": ("Ваш макет готов! 🎨 Пожалуйста, внимательно проверьте его и напишите, всё ли устраивает "
                            "или что поправить.\n\n⏰ На согласование отводится {hours} ч рабочего времени "

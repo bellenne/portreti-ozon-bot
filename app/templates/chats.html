@@ -95,7 +95,6 @@
         {% for fdef in cfg.bot.fields %}
         <dt>{{ fdef.label }}{% if fdef.required %}*{% endif %}</dt><dd>{{ o.details.get(fdef.key) or '—' }}</dd>
         {% endfor %}
-        <dt>Согласование макета</dt><dd>{{ '—' if o.layout_approval is none else ('нужно' if o.layout_approval else 'не нужно') }}</dd>
       </dl>
       {% if missing %}<p class="small warn-text">Не хватает: {{ missing|join(', ') }}</p>{% else %}<p class="small ok-text">Всё собрано</p>{% endif %}
       {% if o.client_photos %}

@@ -324,8 +324,7 @@ def merge_orders(db: Session, src: Order, dst: Order) -> None:
             details[k] = v
     dst.details = details
     dst.photos_done = dst.photos_done or src.photos_done
-    if dst.layout_approval is None:
-        dst.layout_approval = src.layout_approval
+    dst.layout_approval = True
     order_rank = list(ORDER_FLOW)
     if order_rank.index(src.status) > order_rank.index(dst.status):
         dst.status = src.status
@@ -384,8 +383,6 @@ def missing_items(order: Order, cfg: dict) -> list[str]:
     for f in bot.get("fields", []):
         if f.get("required") and not field_filled((order.details or {}).get(f["key"])):
             missing.append(f["label"])
-    if bot.get("ask_layout_approval", True) and order.layout_approval is None:
-        missing.append("нужно ли согласование макета")
     return missing
 
 
@@ -395,8 +392,6 @@ def order_summary(order: Order, cfg: dict) -> str:
         v = (order.details or {}).get(f["key"])
         if field_filled(v):
             lines.append(f"• {f['label']}: {v}")
-    if cfg["bot"].get("ask_layout_approval", True) and order.layout_approval is not None:
-        lines.append("• Согласование макета: " + ("да" if order.layout_approval else "не нужно"))
     return "\n".join(lines)
 
 

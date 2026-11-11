@@ -35,13 +35,6 @@
     <p class="small muted">{{ k }}: {{ v }}</p>
     {% endfor %}
     <div class="row">
-      <label>Согласование макета
-        <select name="layout_approval">
-          <option value="" {{ 'selected' if order.layout_approval is none }}>не известно</option>
-          <option value="1" {{ 'selected' if order.layout_approval == true }}>нужно согласовать</option>
-          <option value="0" {{ 'selected' if order.layout_approval == false }}>не нужно</option>
-        </select>
-      </label>
       <label>Ориентация картины
         <select name="orientation">
           <option value="" {{ 'selected' if not order.orientation }}>по фото</option>

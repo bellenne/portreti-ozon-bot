@@ -87,8 +87,7 @@ async def order_save(order_id: int, request: Request, user: User = Depends(curre
         order.status = status
         if status == "ready" and not order.completed_at:
             order.completed_at = utcnow()
-    la = str(form.get("layout_approval", ""))
-    order.layout_approval = True if la == "1" else False if la == "0" else None
+    order.layout_approval = True  # согласование макета обязательно
     order.photos_done = form.get("photos_done") == "1"
     ori = str(form.get("orientation", ""))
     order.orientation = ori if ori in ("portrait", "landscape") else ""
