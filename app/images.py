@@ -469,6 +469,19 @@ def placement_payload(p: Placement) -> dict:
     }
 
 
+REJECT_AFTER = 10 * 60  # сек: принятое задание воркер сразу подтверждает статусом queued
+
+
+def _rejected(db: Session, job: ImageJob) -> None:
+    job.status = "failed"
+    job.error = (f"Воркер не принял задание: за {REJECT_AFTER // 60} мин не пришло ни одного статуса. "
+                 f"Частая причина — воркер не знает модель «{job.model}» (обновите воркер или выберите другую "
+                 f"модель) или отклонил параметры задания. Поставьте задание заново.")
+    note_order(db, job.order, f"⚠ Задание #{job.id}: {job.error}", attention=True, reason="воркер не принял задание")
+    log.warning("Задание %s (модель %s) не принято воркером %s — снято", job.id, job.model, job.claimed_by)
+    db.commit()
+
+
 def next_action(db: Session, cfg: dict, worker_installation: str, planner: bool) -> dict | None:
     # 1. Размещение для этой установки (повторный GET подтверждает захват)
     placement = (db.query(Placement).filter(Placement.worker_instance_id == worker_installation,
@@ -482,7 +495,14 @@ def next_action(db: Session, cfg: dict, worker_installation: str, planner: bool)
         | ((ImageJob.status == "claimed") & (ImageJob.claimed_by == worker_installation)))
     if not planner:
         q = q.filter(ImageJob.prompt_mode == "direct")
-    job = q.order_by(ImageJob.id).first()
+    job = None
+    for cand in q.order_by(ImageJob.id).all():
+        if (cand.status == "claimed" and cand.claimed_at
+                and (utcnow() - cand.claimed_at).total_seconds() > REJECT_AFTER):
+            _rejected(db, cand)  # воркер забирает задание, но не принимает его — не держим очередь
+            continue
+        job = cand
+        break
     if not job:
         return None
     if job.status == "pending":
