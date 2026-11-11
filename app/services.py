@@ -409,6 +409,33 @@ def field_filled(value) -> bool:
     return bool(str(value or "").strip())
 
 
+CATCH_ALL_RE = re.compile(r"пожелан|коммент|wish|note|дополн|доп\.", re.I)
+# Поле для пожеланий, о которых клиента не спрашивают: бот записывает их, если клиент сам о них пишет
+WISHES_FIELD = {"key": "wishes", "label": "Пожелания", "question": "", "required": False, "silent": True}
+
+
+def catch_all_field(fields: list[dict]) -> dict | None:
+    return next((f for f in fields if CATCH_ALL_RE.search(f["key"] + " " + f["label"])), None)
+
+
+def form_fields(cfg: dict) -> list[dict]:
+    """Поля анкеты из настроек + скрытое поле «Пожелания», если своего поля для пожеланий в анкете нет."""
+    fields = list(cfg["bot"].get("fields", []))
+    if not catch_all_field(fields) and not any(f["key"] == WISHES_FIELD["key"] for f in fields):
+        fields.append(dict(WISHES_FIELD))
+    return fields
+
+
+def merge_wishes(old: str, new: str) -> str:
+    """Пожелания накапливаются: новое дописываем к прежнему, если модель не повторила его сама."""
+    old, new = (old or "").strip(), (new or "").strip()
+    if not old or old.lower() in ("нет", "-") or old.lower() in new.lower():
+        return new
+    if new.lower() in ("нет", "-") or new.lower() in old.lower():
+        return old
+    return f"{old}; {new}"
+
+
 def missing_items(order: Order, cfg: dict) -> list[str]:
     bot = cfg["bot"]
     missing = []
@@ -425,7 +452,7 @@ def missing_items(order: Order, cfg: dict) -> list[str]:
 
 def order_summary(order: Order, cfg: dict) -> str:
     lines = [f"• Фото: {photos_count(order)} шт."]
-    for f in cfg["bot"].get("fields", []):
+    for f in form_fields(cfg):
         v = (order.details or {}).get(f["key"])
         if field_filled(v):
             lines.append(f"• {f['label']}: {v}")

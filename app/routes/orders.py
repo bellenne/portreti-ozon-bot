@@ -129,7 +129,7 @@ async def order_save(order_id: int, request: Request, user: User = Depends(curre
     cfg = get_settings(db)
     form = await request.form()
     details = dict(order.details or {})
-    for f in cfg["bot"].get("fields", []):
+    for f in services.form_fields(cfg):
         key = f"field_{f['key']}"
         if key in form:
             details[f["key"]] = str(form[key]).strip()

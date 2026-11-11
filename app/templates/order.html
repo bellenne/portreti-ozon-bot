@@ -31,12 +31,12 @@
   <form method="post" class="card form">
     <h2>Данные для портрета</h2>
     {% if missing %}<div class="flash warn small">Не хватает: {{ missing|join(', ') }}</div>{% else %}<div class="flash ok small">Все данные собраны</div>{% endif %}
-    {% for f in cfg.bot.fields %}
+    {% for f in form_fields(cfg) %}
     <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}
       <textarea name="field_{{ f.key }}" rows="2">{{ order.details.get(f.key, '') }}</textarea>
     </label>
     {% endfor %}
-    {% set known = cfg.bot.fields|map(attribute='key')|list %}
+    {% set known = form_fields(cfg)|map(attribute='key')|list %}
     {% for k, v in order.details.items() if k not in known %}
     <p class="small muted">{{ k }}: {{ v }}</p>
     {% endfor %}

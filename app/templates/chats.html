@@ -92,7 +92,7 @@
       {% elif o.shipment_date and o.ozon_status in ['awaiting_packaging', 'awaiting_deliver'] %}<p class="small muted">Отгрузить до {{ o.shipment_date|dt }}</p>{% endif %}
       <dl class="kv">
         <dt>Фото клиента</dt><dd>{{ o.client_photos|length }} {% if o.photos_done %}✓ все{% endif %}</dd>
-        {% for fdef in cfg.bot.fields %}
+        {% for fdef in form_fields(cfg) %}
         <dt>{{ fdef.label }}{% if fdef.required %}*{% endif %}</dt><dd>{{ o.details.get(fdef.key) or '—' }}</dd>
         {% endfor %}
       </dl>

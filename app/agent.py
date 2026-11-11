@@ -204,8 +204,12 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         if blocked:
             lines.append(f"   {blocked} фото Ozon не пропустил после проверки — они до нас не дошли и не считаются.")
         lines.append("2. Вопросы анкеты (key — описание — текущее значение):")
-        for f in bot.get("fields", []):
+        for f in services.form_fields(cfg):
             val = details.get(f["key"])
+            if f.get("silent"):
+                lines.append(f"   - {f['key']} — пожелания клиента по макету (НЕ спрашивай о них, только записывай, "
+                             f"если клиент сам написал) — {val if services.field_filled(val) else 'пусто'}")
+                continue
             mark = "обязательно" if f.get("required") else "необязательно, спроси один раз, «нет» — тоже ответ"
             lines.append(f"   - {f['key']} — {f['question']} ({mark}) — "
                          f"{val if services.field_filled(val) else 'НЕ ЗАПОЛНЕНО'}")
@@ -237,25 +241,28 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         "скидки, гарантии и услуги.",
         "- Пожелания клиента по макету (фон, стиль, надпись, коллаж из нескольких фото, убрать/добавить людей, "
         "поменять одежду, ретушь и т.п.) ЗАПИСЫВАЙ в анкету, но НИЧЕГО НЕ ОБЕЩАЙ: не пиши «сделаем», «конечно», "
-        "«без проблем», «получится», «всё будет». Отвечай в духе: «Записали ваши пожелания. Дизайнер посмотрит, "
-        "как это можно сделать, и если получится — обязательно реализует». Так же отвечай, если клиент "
-        "спрашивает, можно ли так сделать. Менеджера (handoff) из-за пожеланий по макету не зови.",
+        "«без проблем», «получится», «всё будет», «уберём», «добавим», «заменим» и не перечисляй пожелания "
+        "глаголами будущего времени. Отвечай примерно так: «Записали ваши пожелания. Дизайнер посмотрит, "
+        "как это можно сделать, и если получится — реализует». Так же отвечай, если клиент спрашивает, можно ли "
+        "так сделать. Менеджера (handoff) из-за пожеланий по макету не зови.",
+        "- Исключение: если в «Информации о магазине» прямо сказано, что так НЕ делаем (например, коллаж или "
+        "надпись), — вежливо скажи об этом своими словами по информации о магазине, ничего не записывай и "
+        "менеджера не зови.",
         "- Ссылки (Google Диск, Яндекс Диск, облака) ты открыть не можешь. Если клиент прислал ссылку вместо фото — "
         "попроси прислать фото прямо в этот чат как изображение (не ссылкой и не файлом-документом).",
         "- Не здоровайся повторно, если магазин уже писал клиенту.",
         "- handoff=true, если: клиент просит менеджера/человека; недоволен или жалуется; хочет отменить, "
         "вернуть или изменить заказ; просит сделать срочно или успеть к определённой дате; спрашивает то, "
-        "чего нет в информации выше (кроме пожеланий по макету — их записывай, см. правило выше); "
+        "чего нет в информации выше (кроме пожеланий по макету — на них отвечай по правилу выше); "
         "ты не понимаешь, что он хочет.",
         "- Никогда не говори, что ты нейросеть или бот, если клиент не спрашивает прямо.",
     ]
     if bot.get("extra_rules"):
         lines.append(f"- {bot['extra_rules']}")
-    fields = bot.get("fields", [])
+    fields = services.form_fields(cfg)
     slots = ", ".join(f'"{f["key"]}": null' for f in fields)
     field_map = "; ".join(f'{f["key"]} = {f["label"]}' for f in fields)
-    catch_all = next((f for f in fields if re.search(r"пожелан|коммент|wish|note|дополн|доп\.",
-                                                     f["key"] + " " + f["label"], re.I)), None)
+    catch_all = services.catch_all_field(fields)
     lines += [
         "",
         "КАК ЗАПОЛНЯТЬ extracted:",
@@ -267,8 +274,9 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
         "даже если спрашивали о другом. Например, если клиент написал «фон синий» — заполни поле фона.",
     ]
     if catch_all:
-        lines.append(f"- Важные для портрета детали, для которых нет своего поля (кто на портрете, поза, надпись, "
-                     f"одежда и т.п.), допиши в поле {catch_all['key']}.")
+        lines.append(f"- Все пожелания клиента по макету, для которых нет своего поля (убрать/добавить людей или "
+                     f"предметы, поза, одежда, ретушь, надпись, стиль и т.п.), запиши в поле {catch_all['key']} — "
+                     f"коротко, словами клиента. Только новые пожелания из последних сообщений.")
     lines += [
         "- Если клиент спрашивает, сомневается, просит совета или выбирает между вариантами — поле оставь null, "
         "а в reply предложи 2–3 конкретных варианта и спроси, какой ему ближе.",
@@ -323,7 +331,7 @@ def ask_llm(cfg: dict, order: Order, chat: Chat) -> Decision:
     system = build_system_prompt(cfg, order)
     transcript = build_transcript(chat.messages, int(cfg["llm"].get("history_messages", 24)))
     user = f"Переписка (последние сообщения):\n{transcript}\n\nСформируй JSON-ответ на последние сообщения клиента."
-    keys = {f["key"] for f in cfg["bot"].get("fields", [])}
+    keys = {f["key"] for f in services.form_fields(cfg)}
     last_err: Exception | None = None
     for attempt in range(2):
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -502,13 +510,18 @@ def process_chat(db: Session, cfg: dict, chat: Chat) -> None:
 
     # применяем извлечённые данные (только подтверждённые словами клиента)
     customer_texts = [m.text for m in chat.messages if m.author == "customer" and m.text][-12:]
-    decision.extracted, dropped = clean_extracted(decision.extracted, bot.get("fields", []), customer_texts)
+    fields = services.form_fields(cfg)
+    decision.extracted, dropped = clean_extracted(decision.extracted, fields, customer_texts)
     if dropped:
         services.add_note(db, chat, "Бот не записал (клиент этого не говорил): " + "; ".join(dropped))
     if not decision.extracted:
-        decision.extracted = _discretion_fallback(chat, new_msgs, bot.get("fields", []), order.details or {})
-    decision.extracted.update(_no_wishes_fallback(new_msgs, bot.get("fields", []), order.details or {},
+        decision.extracted = _discretion_fallback(chat, new_msgs, fields, order.details or {})
+    decision.extracted.update(_no_wishes_fallback(new_msgs, fields, order.details or {},
                                                   decision.extracted))
+    catch_all = services.catch_all_field(fields)
+    if catch_all and catch_all["key"] in decision.extracted:  # пожелания накапливаем, а не перезаписываем
+        decision.extracted[catch_all["key"]] = services.merge_wishes(
+            str((order.details or {}).get(catch_all["key"]) or ""), decision.extracted[catch_all["key"]])
     if decision.extracted:
         details = dict(order.details or {})
         details.update(decision.extracted)

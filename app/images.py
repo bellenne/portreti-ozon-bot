@@ -191,7 +191,7 @@ def wish_text(order: Order, cfg: dict) -> str:
     """Пожелания клиента для {background}: ответы анкеты его словами («Фон: как на фото», «Доп. пожелания: нет»)."""
     from .agent import DISCRETION
     lines = []
-    for f in cfg["bot"].get("fields", []):
+    for f in services.form_fields(cfg):
         v = str((order.details or {}).get(f["key"]) or "").strip()
         if not v:
             continue
@@ -228,7 +228,7 @@ def build_prompt(order: Order, cfg: dict, wishes: str | None = None) -> str:
         return _fill(template, {"details": wishes.strip() or "- без особых пожеланий",
                                 "product": order.product_name or "портрет по фото", "notes": ""})
     lines = []
-    for f in cfg["bot"].get("fields", []):
+    for f in services.form_fields(cfg):
         v = (order.details or {}).get(f["key"])
         if services.field_filled(v) and str(v).strip().lower() not in ("нет", "не нужно", "-"):
             lines.append(f"- {f['label']}: {v}")

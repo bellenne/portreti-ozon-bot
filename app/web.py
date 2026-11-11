@@ -64,6 +64,12 @@ def _static_v(name: str) -> str:
         return "1"
 
 
+def _form_fields(cfg: dict) -> list[dict]:
+    from .services import form_fields
+
+    return form_fields(cfg)
+
+
 def _review_count() -> int:
     from .images import review_count
 
@@ -74,7 +80,7 @@ def _review_count() -> int:
 
 
 templates.env.globals.update(ORDER_STATUSES=ORDER_STATUSES, CHAT_MODES=CHAT_MODES, ROLES=ROLES, dry_run=_dry_run,
-                             review_count=_review_count,
+                             review_count=_review_count, form_fields=_form_fields,
                              static_v=_static_v,
                              legacy=_legacy)
 
