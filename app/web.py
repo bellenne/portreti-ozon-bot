@@ -64,7 +64,17 @@ def _static_v(name: str) -> str:
         return "1"
 
 
+def _review_count() -> int:
+    from .images import review_count
+
+    try:
+        return review_count()
+    except Exception:  # noqa: BLE001 — счётчик в меню не должен ронять страницу
+        return 0
+
+
 templates.env.globals.update(ORDER_STATUSES=ORDER_STATUSES, CHAT_MODES=CHAT_MODES, ROLES=ROLES, dry_run=_dry_run,
+                             review_count=_review_count,
                              static_v=_static_v,
                              legacy=_legacy)
 

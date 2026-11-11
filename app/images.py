@@ -594,6 +594,28 @@ def after_layout_ready(db: Session, cfg: dict, job: ImageJob) -> None:
         db.commit()
 
 
+def review_queue(db: Session) -> list[ImageJob]:
+    """Макеты, которые ждут проверки менеджером: последний готовый вариант заказа, клиенту ещё не отправлен."""
+    orders = (db.query(Order).filter(Order.status == "layout_ready", Order.is_test.is_(False))
+              .order_by(Order.shipment_date.asc().nullslast(), Order.id).all())
+    result = []
+    for order in orders:
+        if any(j.is_active for j in order.image_jobs) or services.order_finished(order):
+            continue
+        done = [j for j in order.image_jobs if j.status == "completed" and j.preview_path]
+        job = done[-1] if done else None
+        if job and not job.layout_sent_at and not job.placements:
+            result.append(job)
+    return result
+
+
+def review_count() -> int:
+    from .db import SessionLocal
+
+    with SessionLocal() as db:
+        return len(review_queue(db))
+
+
 def preview_file(job: ImageJob) -> Path | None:
     if not job.preview_path:
         return None
@@ -606,7 +628,7 @@ def send_layout(db: Session, cfg: dict, job: ImageJob, user: User | None, text: 
         raise ImageJobError("Макет ещё не готов")
     preview = preview_file(job)
     order = job.order
-    chat = order_chat(order)
+    chat = order_chat(order) or services.shared_chat(db, order)
     if not preview or not chat:
         raise ImageJobError("Нет превью или чата с клиентом")
     deadline = schedule.add_work_hours(cfg, utcnow(), float(cfg["images"].get("approval_hours", 6) or 6))

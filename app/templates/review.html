@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Макеты на одобрение{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Макеты на одобрение <span class="muted">{{ jobs|length }}</span></h1></div>
+<p class="muted small">Готовые макеты, которые клиент ещё не видел. Проверьте и отправьте клиенту на согласование или верните нейросети на доработку. Сверху — заказы с ближайшей отгрузкой.</p>
+{% if not jobs %}<div class="card"><p class="muted">Все макеты проверены 🎉</p></div>{% endif %}
+{% for job in jobs %}{% set o = job.order %}{% set chat = chat_of[job.id] %}
+<section class="card review" id="job-{{ job.id }}">
+  <div class="review-img">
+    <a href="/image-jobs/{{ job.id }}/preview" target="_blank"><img src="/image-jobs/{{ job.id }}/preview" alt="Макет #{{ job.id }}"></a>
+    {% if o.client_photos %}
+    <div class="review-src">
+      {% for a in o.client_photos[:6] if a.local_path %}<a href="/media/{{ a.id }}" target="_blank" title="Фото клиента"><img src="/media/{{ a.id }}" loading="lazy"></a>{% endfor %}
+    </div>{% endif %}
+  </div>
+  <div class="review-info">
+    <h2><a href="/orders/{{ o.id }}#layout">{{ o.title }}</a>
+      {% if chat %}<a href="/chats/{{ chat.id }}" class="small" title="Открыть чат">💬 чат</a>{% endif %}
+      {% if o.overdue %}<span class="badge hot">просрочка −{{ o.overdue_label }}</span>{% endif %}</h2>
+    <p class="small muted">{{ o.product_name|truncate(90) }} · отгрузка {{ o.shipment_date|dt('%d.%m %H:%M') }}{% if (o.quantity or 1) > 1 %} · <b>{{ o.quantity }} картины</b>{% endif %}</p>
+    <p class="small">{{ 'Доработка' if job.is_correction else 'Макет' }} #{{ job.id }}{% if job.is_correction %} ← #{{ job.base_job_id }}{% endif %} · {{ job.width_cm|round(1) }}×{{ job.height_cm|round(1) }} см · {{ job.model }}{% if job.skip_generation %} · как есть{% endif %} · готов {{ job.completed_at|dt('%d.%m %H:%M') }}</p>
+    {% if job.is_correction and job.correction %}<p class="small"><b>Правки клиента:</b> {{ job.correction }}</p>{% endif %}
+    {% if job.instruction %}<p class="small"><b>Нейросети:</b> <i>{{ job.instruction }}</i></p>{% endif %}
+    <pre class="small summary">{{ summary[job.id] }}</pre>
+    {% if o.manager_notes %}<p class="small"><b>Заметки:</b> {{ o.manager_notes }}</p>{% endif %}
+    {% if not chat %}<p class="flash warn small">У заказа нет чата — отправить клиенту нельзя. <a href="/orders/{{ o.id }}">Найти чат в заказе</a></p>{% endif %}
+    <form method="post" action="/review/{{ job.id }}/send" class="form" onsubmit="return confirm('Отправить макет #{{ job.id }} клиенту ({{ o.title }})?')">
+      <label>Текст к макету <textarea name="text" rows="3">{{ cfg.images.layout_message }}</textarea></label>
+      <button class="btn primary" {{ 'disabled' if not chat }}>✅ Одобрить и отправить клиенту</button>
+    </form>
+    <details>
+      <summary class="btn small">✏️ На доработку</summary>
+      <form method="post" action="/review/{{ job.id }}/rework" class="form">
+        <p class="small muted">Нейросеть доработает этот макет. Доработок по заказу: {{ corrections[job.id] }} из {{ cfg.images.max_corrections }} (вручную лимит не действует).</p>
+        <label>Что исправить <textarea name="correction" rows="3" required placeholder="Например: убрать блик на очках, фон сделать светлее"></textarea></label>
+        <label class="check"><input type="checkbox" name="rewrite" value="1" {{ 'checked' if cfg.images.rewrite_wishes }}> ✨ Обработать ИИ перед отправкой</label>
+        <button class="btn">Отправить на доработку</button>
+      </form>
+    </details>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}
