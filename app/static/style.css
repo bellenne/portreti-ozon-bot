@@ -223,3 +223,10 @@ details > summary::-webkit-details-marker { display: none; }
 .t-commission { color: var(--danger); font-weight: 600; }
 .t-discount { color: #2f8a4a; }
 .t-no_discount { color: var(--muted); }
+
+.slot-order { border-top: 1px solid var(--border, #e5e5e5); padding: 8px 0; }
+.slot { margin: 6px 0 4px 10px; }
+.slot-head { font-weight: 600; font-size: .9rem; display: flex; gap: 12px; align-items: center; }
+.num-input { width: 64px; display: inline-block; margin-left: 4px; }
+label.inline { display: inline-flex; align-items: center; gap: 4px; font-weight: normal; }
+.inline-form { display: inline-flex; gap: 8px; align-items: center; }

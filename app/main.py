@@ -44,6 +44,9 @@ def _add_missing_columns() -> None:
                     default = "''"
                 conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {ddl_type} DEFAULT {default}'))
                 log.info("Миграция: %s.%s", table.name, col.name)
+        if insp.has_table("placements"):  # размещения до появления order_id — заказ их макета
+            conn.execute(text("UPDATE placements SET order_id = (SELECT order_id FROM image_jobs "
+                              "WHERE image_jobs.id = placements.job_id) WHERE order_id IS NULL"))
 
 
 def init_db() -> None:

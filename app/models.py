@@ -113,6 +113,8 @@ class Order(Base):
     orientation: Mapped[str] = mapped_column(String(16), default="")
     # у покупателя один чат на несколько заказов: здесь — отправление, к которому привязан общий чат
     shared_chat_posting: Mapped[str] = mapped_column(String(64), default="")
+    # выбор менеджера для печати: [[id макета, копий], …] — по картине заказа
+    print_slots: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # о каком сочетании «фото + холст» клиента уже предупредили, что пропорции будут подогнаны
     proportion_notice: Mapped[str] = mapped_column(String(64), default="")
     layout_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)  # всегда обязательно
@@ -127,6 +129,8 @@ class Order(Base):
     chats: Mapped[list["Chat"]] = relationship(back_populates="order")
     attachments: Mapped[list["Attachment"]] = relationship(back_populates="order", order_by="Attachment.id")
     image_jobs: Mapped[list["ImageJob"]] = relationship(back_populates="order", order_by="ImageJob.id")
+    # размещения в печать ЭТОГО заказа (макет может быть из другого заказа того же чата)
+    placements: Mapped[list["Placement"]] = relationship(back_populates="order", order_by="Placement.id")
 
     @property
     def status_label(self) -> str:
@@ -468,6 +472,9 @@ class Placement(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("image_jobs.id"), index=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # макет на каждый файл заказа MES по порядку (несколько картин / копии); файлы делятся между размещениями
+    slot_jobs: Mapped[list | None] = mapped_column(JSON, nullable=True)
     operation_id: Mapped[str] = mapped_column(String(36), unique=True)
     claim_token: Mapped[str] = mapped_column(String(36))
     layout_version: Mapped[str] = mapped_column(String(64))
@@ -490,6 +497,12 @@ class Placement(Base):
     mes_next_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     job: Mapped[ImageJob] = relationship(back_populates="placements")
+    order: Mapped["Order"] = relationship(back_populates="placements")
+
+    @property
+    def target_order(self) -> "Order":
+        """Заказ, который печатается (по умолчанию — заказ макета)."""
+        return self.order or self.job.order
 
     @property
     def status_label(self) -> str:

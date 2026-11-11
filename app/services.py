@@ -108,6 +108,16 @@ def move_chat_to_order(db: Session, chat: Chat, new: Order, cfg: dict) -> None:
     db.flush()
 
 
+def order_group(db: Session, order: Order) -> list[Order]:
+    """Заказы одного чата покупателя: владелец чата и заказы, которые переписываются в нём же."""
+    key = order.shared_chat_posting or order.posting_number
+    if not key:
+        return [order]
+    found = (db.query(Order).filter((Order.posting_number == key) | (Order.shared_chat_posting == key))
+             .order_by(Order.id).all())
+    return found if order in found else [order, *found]
+
+
 def flag_multi(db: Session, chat: Chat, reason: str) -> None:
     """Передать менеджеру без сообщения клиенту (менеджер напишет сам)."""
     if chat.mode == "manager" and chat.handoff_reason.startswith("несколько картин"):

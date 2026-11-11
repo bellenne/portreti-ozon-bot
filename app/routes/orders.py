@@ -66,7 +66,60 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
                   image_models=IMAGE_MODELS, image_problems=images.config_problems(cfg),
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
                   correction_base=images.correction_base(order), corrections_used=images.corrections_used(order),
-                  printing_job=images.printing_job(order), mes_named=images.mes_named_placement(order))
+                  printing_job=images.printing_job(order), mes_named=images.mes_named_placement(order),
+                  **_print_context(db, order))
+
+
+def _print_context(db: Session, order: Order) -> dict:
+    """Блок «Печать по картинам» и фото/макеты других заказов того же чата."""
+    siblings = [o for o in services.order_group(db, order) if o.id != order.id]
+    group = images.print_group(db, order)
+    if sum(max(1, o.quantity or 1) for o in group) < 2:
+        return {"siblings": siblings, "print_group": [], "group_layouts": []}
+    rows = []
+    for o in group:
+        n = max(1, o.quantity or 1)
+        saved = [s for s in (o.print_slots or []) if isinstance(s, list) and len(s) == 2]
+        slots = (saved + [[None, 1]] * n)[:n]
+        rows.append({"order": o, "slots": slots, "printing": images.printing_job(o)})
+    layouts = sorted((j for o in group for j in o.layouts), key=lambda j: j.id, reverse=True)
+    return {"siblings": siblings, "print_group": rows, "group_layouts": layouts}
+
+
+@router.post("/orders/{order_id}/print-slots")
+async def print_slots(order_id: int, request: Request, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    form = await request.form()
+    sent, errors = [], []
+    for o in images.print_group(db, order):
+        if images.printing_job(o):
+            continue
+        slots = []
+        for i in range(max(1, o.quantity or 1)):
+            jid, copies = str(form.get(f"slot-{o.id}-{i}", "")), str(form.get(f"copies-{o.id}-{i}", "1"))
+            slots.append([int(jid) if jid.isdigit() else None, max(1, min(int(copies) if copies.isdigit() else 1, 20))])
+        if any(s[0] for s in slots):
+            o.print_slots = slots
+        db.commit()
+        if form.get("save") or not all(s[0] for s in slots):
+            continue
+        try:
+            images.place_slots(db, cfg, o, slots, user)
+            sent.append(o.title)
+        except images.ImageJobError as e:
+            db.rollback()
+            errors.append(str(e))
+    for e in errors:
+        flash(request, e, "error")
+    if sent:
+        flash(request, "В печать: " + ", ".join(sent))
+    elif form.get("save"):
+        flash(request, "Выбор макетов сохранён")
+    elif not errors:
+        flash(request, "Выберите макет для каждой картины заказа", "error")
+    return RedirectResponse(f"/orders/{order.id}#print", status_code=303)
 
 
 @router.post("/orders/{order_id}")
@@ -389,7 +442,8 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
             images.send_layout(db, cfg, job, user, str(form.get("text", "")).strip() or None)
             flash(request, "Макет отправлен клиенту")
         elif action == "place":
-            images.approve_and_place(db, cfg, job, user, "вручную")
+            copies = str(form.get("copies", "1"))
+            images.approve_and_place(db, cfg, job, user, "вручную", copies=int(copies) if copies.isdigit() else 1)
             flash(request, f"Макет #{job.id} отправлен в печать")
         elif action == "replace-print":
             images.place_with_mes_names(db, cfg, job, user)
@@ -408,7 +462,7 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
 def placement_withdraw(order_id: int, placement_id: int, request: Request, user: User = Depends(current_user),
                        db: Session = Depends(get_db)):
     p = db.get(Placement, placement_id)
-    if not p or p.job.order_id != order_id:
+    if not p or order_id not in (p.job.order_id, p.target_order.id):
         raise HTTPException(404)
     try:
         images.withdraw_placement(db, p, user)
@@ -422,7 +476,7 @@ def placement_withdraw(order_id: int, placement_id: int, request: Request, user:
 def placement_retry(order_id: int, placement_id: int, request: Request, user: User = Depends(current_user),
                     db: Session = Depends(get_db)):
     p = db.get(Placement, placement_id)
-    if not p or p.job.order_id != order_id:
+    if not p or order_id not in (p.job.order_id, p.target_order.id):
         raise HTTPException(404)
     try:
         images.retry_placement(db, p)
@@ -436,7 +490,7 @@ def placement_retry(order_id: int, placement_id: int, request: Request, user: Us
 def placement_mes_retry(order_id: int, placement_id: int, request: Request, rebuild: int = 0,
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(Placement, placement_id)
-    if not p or p.job.order_id != order_id:
+    if not p or order_id not in (p.job.order_id, p.target_order.id):
         raise HTTPException(404)
     try:
         mes.retry(db, get_settings(db), p, rebuild=bool(rebuild))

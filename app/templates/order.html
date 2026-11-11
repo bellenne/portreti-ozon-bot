@@ -8,6 +8,12 @@
   <label class="pick-item mgr" title="Загрузил менеджер"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/media/{{ a.id }}" loading="lazy"><span>менеджер</span></label>{% endfor %}
   {% for j in order.layouts|reverse %}{% set r = 'j:' ~ j.id %}
   <label class="pick-item lay" title="Макет #{{ j.id }}"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/image-jobs/{{ j.id }}/preview" loading="lazy"><span>макет #{{ j.id }}</span></label>{% endfor %}
+  {% if kind == 'checkbox' %}{% for o in siblings %}
+  {% for a in o.client_photos if a.local_path and not a.blocked %}{% set r = 'a:' ~ a.id %}
+  <label class="pick-item" title="Из заказа {{ o.posting_number }} (общий чат)"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/media/{{ a.id }}" loading="lazy"><span>{{ o.posting_number }}</span></label>{% endfor %}
+  {% for j in o.layouts|reverse %}{% set r = 'j:' ~ j.id %}
+  <label class="pick-item lay" title="Макет #{{ j.id }} заказа {{ o.posting_number }}"><input type="{{ kind }}" name="{{ name }}" value="{{ r }}" {{ 'checked' if r in checked }}><img src="/image-jobs/{{ j.id }}/preview" loading="lazy"><span>#{{ j.id }} {{ o.posting_number }}</span></label>{% endfor %}
+  {% endfor %}{% endif %}
 </div>
 {% endmacro %}
 {% block content %}
@@ -112,6 +118,43 @@
       </ul>
       {% endif %}
     </section>
+    {% if print_group %}
+    <section class="card" id="print">
+      <h2>🖨 Печать по картинам</h2>
+      <p class="small muted">Выберите макет для каждой картины — из всех макетов этого чата. По каждому отправлению создаётся свой заказ в MES, файлы раскладываются по выбранным макетам. Уходят в печать заказы, где выбраны все картины.</p>
+      <form method="post" action="/orders/{{ order.id }}/print-slots" class="form"
+            onsubmit="return event.submitter && event.submitter.name == 'save' || confirm('Отправить выбранные макеты в печать?')">
+        {% for g in print_group %}{% set o = g.order %}
+        <div class="slot-order">
+          <b>{% if o.id == order.id %}Этот заказ{% else %}<a href="/orders/{{ o.id }}">{{ o.posting_number or o.title }}</a>{% endif %}</b>
+          <span class="muted small">{{ o.posting_number if o.id == order.id }} · {{ o.product_name }} · {{ o.quantity or 1 }} шт.</span>
+          {% if g.printing %}
+          <p class="small"><span class="badge st-ready">в печати</span>
+            {% for p in o.placements if p.status != 'withdrawn' %}макет #{{ p.job_id }}: {{ p.status_label }}{% if p.mes_order_id %} (MES #{{ p.mes_order_id }}){% endif %} — {{ p.files|map(attribute='filename')|join(', ') or '…' }}{{ '; ' if not loop.last }}{% endfor %}</p>
+          {% else %}
+          {% for s in g.slots %}{% set i = loop.index0 %}
+          <div class="slot">
+            <div class="slot-head">Картина {{ loop.index }}{% if (o.quantity or 1) > 1 %} из {{ o.quantity }}{% endif %}
+              <label class="inline small">копий <input type="number" name="copies-{{ o.id }}-{{ i }}" value="{{ s[1] or 1 }}" min="1" max="20" class="num-input"></label></div>
+            {% if group_layouts %}
+            <div class="pick">{% for j in group_layouts %}
+              <label class="pick-item lay" title="Макет #{{ j.id }}{{ ' заказа ' ~ j.order.posting_number if j.order_id != o.id }}"><input type="radio" name="slot-{{ o.id }}-{{ i }}" value="{{ j.id }}" {{ 'checked' if s[0] == j.id }}><img src="/image-jobs/{{ j.id }}/preview" loading="lazy"><span>#{{ j.id }}{% if j.order_id != o.id %} · {{ j.order.posting_number }}{% endif %}</span></label>
+            {% endfor %}</div>
+            {% endif %}
+          </div>
+          {% endfor %}
+          {% endif %}
+        </div>
+        {% endfor %}
+        {% if group_layouts %}
+        <div class="actions">
+          <button class="btn primary">🖨 Отправить выбранное в печать</button>
+          <button class="btn small" name="save" value="1">Сохранить выбор</button>
+        </div>
+        {% else %}<p class="muted small">Готовых макетов пока нет — сгенерируйте их ниже (фото других заказов этого чата тоже можно выбрать).</p>{% endif %}
+      </form>
+    </section>
+    {% endif %}
     <section class="card" id="layout">
       <h2>Макет</h2>
       {% for job in order.image_jobs|reverse %}
@@ -139,7 +182,11 @@
           {% if order.approved_job_id != job.id %}
           <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/approve"><button class="btn small" title="Клиент согласовал этот вариант (в печать не отправляется)">✅ Согласован</button></form>
           {% endif %}
-          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/place" onsubmit="return confirm('Отправить в печать макет #{{ job.id }}{{ '' if loop.first else ' (это не последний вариант)' }}?')"><button class="btn small {{ 'primary' if order.approved_job_id == job.id }}">🖨 В печать этот вариант</button></form>
+          {% if (order.quantity or 1) > 1 %}<span class="small muted">В заказе {{ order.quantity }} картины — макеты выбираются в блоке «Печать по картинам».</span>
+          {% else %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/place" class="inline-form" onsubmit="return confirm('Отправить в печать макет #{{ job.id }}{{ '' if loop.first else ' (это не последний вариант)' }}, копий: ' + this.copies.value + '?')"><button class="btn small {{ 'primary' if order.approved_job_id == job.id }}">🖨 В печать этот вариант</button>
+            <label class="inline small">копий <input type="number" name="copies" value="1" min="1" max="20" class="num-input"></label></form>
+          {% endif %}
         </div>
         {% endif %}
         {% endif %}
@@ -157,7 +204,7 @@
         {% endif %}
         {% for p in job.placements %}
         <div class="placement small">
-          Размещение: <b>{{ p.status_label }}</b>
+          Размещение: <b>{{ p.status_label }}</b>{% if p.order_id and p.order_id != job.order_id %} · для заказа <a href="/orders/{{ p.order_id }}">{{ p.target_order.posting_number }}</a>{% endif %}
           {% if p.mes_order_id %} · заказ MES <b>#{{ p.mes_order_id }}</b>{% endif %}
           {% if p.mes_error %}<p class="{{ 'err' if p.status == 'mes_failed' else 'muted' }}">MES: {{ p.mes_error }}{% if p.status == 'mes' %} (повтор {{ p.mes_next_at|dt('%H:%M:%S') }}, попытка {{ p.mes_attempts }}){% endif %}</p>{% endif %}
           {% if p.status == 'mes_failed' %}

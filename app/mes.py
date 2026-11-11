@@ -52,8 +52,8 @@ def order_number_of(order) -> str:
     return pn.rsplit("-", 1)[0] if pn.count("-") >= 2 else pn
 
 
-def build_payload(cfg: dict, job) -> dict:
-    order = job.order
+def build_payload(cfg: dict, job, order=None, quantity: int | None = None) -> dict:
+    order = order or job.order
     m = cfg["mes"]
     if order.is_test or not order.posting_number:
         raise MesError("заказ не связан с отправлением Ozon", "LOCAL")
@@ -76,7 +76,7 @@ def build_payload(cfg: dict, job) -> dict:
             "offer_id": order.offer_id[:255],
             "width_cm": num(job.width_cm),
             "height_cm": num(job.height_cm),
-            "quantity": max(1, int(order.quantity or 1)),
+            "quantity": max(1, int(quantity or order.quantity or 1)),
         },
         "print_file": {
             "id": job.worker_id,  # UUID макета = UUID задания воркера
@@ -138,9 +138,10 @@ def _backoff(attempts: int) -> timedelta:
     return timedelta(seconds=min(15 * 2 ** min(attempts - 1, 6), 900))
 
 
-def start(db: Session, cfg: dict, placement: Placement, job=None) -> None:
-    """Готовит запрос в MES (тело и ключ фиксируются один раз)."""
-    placement.mes_payload = build_payload(cfg, job or placement.job)
+def start(db: Session, cfg: dict, placement: Placement, job=None, order=None) -> None:
+    """Готовит запрос в MES (тело и ключ фиксируются один раз). Количество — по числу выбранных файлов."""
+    placement.mes_payload = build_payload(cfg, job or placement.job, order or placement.target_order,
+                                          len(placement.slot_jobs or []) or None)
     placement.mes_idempotency_key = str(uuid.uuid4())
     placement.status = "mes"
     placement.mes_attempts = 0
@@ -151,7 +152,7 @@ def start(db: Session, cfg: dict, placement: Placement, job=None) -> None:
 def process_one(db: Session, cfg: dict, placement: Placement) -> None:
     from . import images  # избегаем циклического импорта
 
-    order = placement.job.order
+    order = placement.target_order
     try:
         if problems := configured(cfg):
             raise MesError("MES не настроен: " + "; ".join(problems), "LOCAL")
@@ -175,10 +176,36 @@ def process_one(db: Session, cfg: dict, placement: Placement) -> None:
     placement.files = files
     placement.pending_serials = [f["serial"] for f in files]
     placement.status = "pending"  # теперь воркер получит place_print_files с именами MES
+    slots = placement.slot_jobs or []
+    owner = {f["serial"]: (slots[i] if i < len(slots) else placement.job_id) for i, f in enumerate(files)}
+    if any(jid != placement.job_id for jid in owner.values()):
+        _split(db, placement, owner)
     dup = " (повтор, заказ уже был)" if data.get("duplicate") else ""
     images.note_order(db, order, f"🏭 Заказ MES #{placement.mes_order_id}{dup}; файлы: "
-                                 + ", ".join(f["filename"] for f in files))
+                                 + ", ".join(f"{f['filename']} ← макет #{owner[f['serial']]}" for f in files))
     db.commit()
+
+
+def _split(db: Session, placement: Placement, owner: dict) -> None:
+    """Файлы одного заказа MES с разными макетами: каждому макету — своё размещение (воркер копирует один файл)."""
+    from .models import ImageJob
+
+    by_job: dict[int, list] = {}
+    for f in placement.files:
+        by_job.setdefault(owner[f["serial"]], []).append(f)
+    mine = by_job.pop(placement.job_id, [])
+    if not mine:  # первый файл не за этим макетом — размещение берёт макет первого файла
+        jid = next(iter(by_job))
+        mine = by_job.pop(jid)
+        job = db.get(ImageJob, jid)
+        placement.job_id, placement.worker_instance_id = jid, job.claimed_by
+    placement.files, placement.pending_serials = mine, [f["serial"] for f in mine]
+    for jid, fs in by_job.items():
+        job = db.get(ImageJob, jid)
+        db.add(Placement(job_id=jid, order_id=placement.order_id, operation_id=str(uuid.uuid4()),
+                         claim_token=str(uuid.uuid4()), layout_version=f"job-{jid}-mes-{placement.mes_order_id}"[:64],
+                         worker_instance_id=job.claimed_by, files=fs, pending_serials=[f["serial"] for f in fs],
+                         status="pending", mes_order_id=placement.mes_order_id))
 
 
 def process_queue(cfg: dict) -> int:
