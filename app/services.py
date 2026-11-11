@@ -364,7 +364,13 @@ def merge_orders(db: Session, src: Order, dst: Order) -> None:
         att.order = dst
     for chat in list(src.chats):
         chat.order = dst
+    # макеты, сделанные по временному заказу, переходят в заказ Ozon (иначе удаление падает на NOT NULL)
+    for job in list(src.image_jobs):
+        job.order = dst
+    for pl in list(src.placements):
+        pl.order = dst
     db.flush()
+    db.expire(src)
     db.delete(src)
 
 
