@@ -123,14 +123,15 @@ def add_photos(db: Session, order: Order, items: list[tuple[str, bytes, str]], u
     """Добавляет фото в заказ как фото клиента. items — (имя, данные, mime)."""
     from .images import order_chat
 
-    chat = order_chat(order)
+    chat = order_chat(order) or services.shared_chat(db, order)
     if not chat:
         raise UploadError("У заказа нет чата — сначала привяжите чат к заказу")
+    for_order = f" для заказа {order.posting_number}" if chat.order_id != order.id else ""
     good = [(n, c, _mime(c, m)) for n, c, m in items if services.looks_like_image(c, m)]
     if not good:
         raise UploadError("Нет изображений (JPG, PNG, WEBP, HEIC)")
     note = Message(chat_id=chat.id, author="system", send_status="local", user_id=user.id,
-                   text=f"📎 {user.display_name} добавил фото клиента ({source}): {len(good)} шт.")
+                   text=f"📎 {user.display_name} добавил фото клиента{for_order} ({source}): {len(good)} шт.")
     db.add(note)
     db.flush()
     for name, content, mime in good:

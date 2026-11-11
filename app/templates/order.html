@@ -76,6 +76,7 @@
           {% else %}<a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>{% endif %}
           <figcaption>{{ a.created_at|dt('%d.%m %H:%M') }}
             <form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/toggle"><button class="link small" title="Не считать фото клиента">✕</button></form>
+            {% if a.local_path %}{% for o in siblings %}<form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/copy-to/{{ o.id }}"><button class="link small" title="Добавить это фото в заказ {{ o.posting_number }} (общий чат)">→ {{ o.posting_number }}</button></form>{% endfor %}{% endif %}
           </figcaption>
         </figure>
         {% endfor %}
@@ -89,6 +90,7 @@
           <a href="/media/{{ a.id }}" target="_blank"><img src="/media/{{ a.id }}" loading="lazy"></a>
           <figcaption>📎 загружено {{ a.created_at|dt('%d.%m %H:%M') }}
             <form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/toggle"><button class="link small" title="Убрать из фото заказа">✕</button></form>
+            {% for o in siblings %}<form method="post" action="/orders/{{ order.id }}/photo/{{ a.id }}/copy-to/{{ o.id }}"><button class="link small" title="Добавить это фото в заказ {{ o.posting_number }} (общий чат)">→ {{ o.posting_number }}</button></form>{% endfor %}
           </figcaption>
         </figure>
         {% endfor %}
@@ -103,7 +105,7 @@
       <details class="upload">
         <summary class="btn small">📎 Добавить фото вручную</summary>
         <form method="post" action="/orders/{{ order.id }}/photos/upload" enctype="multipart/form-data" class="form">
-          <p class="small muted">Если Ozon не отдал фото или клиент прислал ссылку. Фото попадёт в «От менеджера», и его можно выбрать для нейросети.</p>
+          <p class="small muted">Если Ozon не отдал фото или клиент прислал ссылку. Фото попадёт в «От менеджера», и его можно выбрать для нейросети.{% if not order.chats and siblings %} У заказа общий чат с {{ siblings|map(attribute='posting_number')|join(', ') }} — фото добавятся в этот заказ.{% endif %}</p>
           <label>Файлы <input type="file" name="files" accept="image/*" multiple></label>
           <label>или ссылки, по одной в строке — файл из чата Ozon, Google Диск, Яндекс Диск, прямая ссылка на картинку
             <textarea name="urls" rows="2" placeholder="https://drive.google.com/file/d/…/view"></textarea></label>

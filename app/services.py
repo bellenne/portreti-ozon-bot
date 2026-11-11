@@ -118,6 +118,26 @@ def order_group(db: Session, order: Order) -> list[Order]:
     return found if order in found else [order, *found]
 
 
+def shared_chat(db: Session, order: Order) -> Chat | None:
+    """Чат покупателя, в котором переписывается заказ без своего чата."""
+    for o in order_group(db, order):
+        if o.chats:
+            return sorted(o.chats, key=lambda c: c.last_message_at or c.created_at)[-1]
+    return None
+
+
+def copy_photo(db: Session, att: Attachment, target: Order, user) -> Attachment:
+    """Копия фото в другой заказ того же чата (файл общий, в исходном заказе фото остаётся)."""
+    same = [a for a in target.attachments if a.local_path and a.local_path == att.local_path and a.is_client_photo]
+    if same:
+        return same[0]
+    copy = Attachment(message_id=att.message_id, order_id=target.id, url=att.url, local_path=att.local_path,
+                      filename=att.filename, mime=att.mime, size=att.size, is_client_photo=True, origin="manager")
+    db.add(copy)
+    db.flush()
+    return copy
+
+
 def flag_multi(db: Session, chat: Chat, reason: str) -> None:
     """Передать менеджеру без сообщения клиенту (менеджер напишет сам)."""
     if chat.mode == "manager" and chat.handoff_reason.startswith("несколько картин"):
@@ -368,7 +388,8 @@ def link_chat_to_posting(db: Session, chat: Chat, number: str) -> Order | None:
     chat.order = target
     for msg in chat.messages:
         for att in msg.attachments:
-            att.order = target
+            if att.order_id is None or (current is not None and att.order_id == current.id):
+                att.order = target
     db.commit()
     return target
 

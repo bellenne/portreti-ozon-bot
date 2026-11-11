@@ -160,6 +160,26 @@ def toggle_photo(order_id: int, att_id: int, user: User = Depends(current_user),
     return RedirectResponse(f"/orders/{order_id}", status_code=303)
 
 
+@router.post("/orders/{order_id}/photo/{att_id}/copy-to/{target_id}")
+def copy_photo(order_id: int, att_id: int, target_id: int, request: Request, user: User = Depends(current_user),
+               db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    att = db.get(Attachment, att_id)
+    target = db.get(Order, target_id)
+    if (not att or att.order_id != order_id or not target
+            or target.id not in {o.id for o in services.order_group(db, order)} or target.id == order.id):
+        raise HTTPException(404)
+    if not att.local_path:
+        flash(request, "Фото ещё не скачано — копировать нечего", "error")
+    else:
+        services.copy_photo(db, att, target, user)
+        images.note_order(db, target, f"📎 {user.display_name}: фото из заказа {order.posting_number} "
+                                      f"добавлено в этот заказ")
+        db.commit()
+        flash(request, f"Фото добавлено в заказ {target.posting_number}")
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)
+
+
 @router.get("/orders/{order_id}/photos.zip")
 def photos_zip(order_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     order = _get_order(db, order_id)
