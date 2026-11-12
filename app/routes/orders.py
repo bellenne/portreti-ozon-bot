@@ -1,12 +1,13 @@
 import io
 import zipfile
+from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from .. import agent, images, mes, services, uploads, wishes
+from .. import agent, images, mes, schedule, services, uploads, wishes
 from ..db import get_db
 from ..models import IMAGE_JOB_STATUSES, ORDER_STATUSES, Attachment, ImageJob, Order, Placement, User, utcnow
 from ..ozon import OzonError
@@ -17,18 +18,50 @@ from ..web import flash, render
 router = APIRouter()
 
 
+DATE_FIELDS = {"created": "Создан", "shipment": "Отгрузка"}
+
+
+def _day(value: str) -> date | None:
+    try:
+        return date.fromisoformat((value or "").strip())
+    except ValueError:
+        return None
+
+
+def _local_midnight_utc(cfg: dict, day: date) -> datetime:
+    """Начало дня в часовом поясе магазина → наивное UTC, как хранится в базе."""
+    return schedule.to_utc(datetime.combine(day, time.min, tzinfo=schedule._tz(cfg)))
+
+
 @router.get("/orders")
-def orders_page(request: Request, status: str = "", q: str = "", test: int = 0,
+def orders_page(request: Request, status: str = "", q: str = "", test: int = 0, date_field: str = "created",
+                date_from: str = "", date_to: str = "",
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cfg = get_settings(db)
     query = db.query(Order).filter(Order.is_test.is_(bool(test)))
     if status:
         query = query.filter(Order.status == status)
+    date_field = date_field if date_field in DATE_FIELDS else "created"
+    d_from, d_to = _day(date_from), _day(date_to)
+    if d_from and d_to and d_from > d_to:
+        d_from, d_to = d_to, d_from
+    if d_from or d_to:
+        # «создан» — время заказа в Ozon (in_process_at), а для заказов из чата — время создания
+        col = Order.shipment_date if date_field == "shipment" else func.coalesce(Order.in_process_at, Order.created_at)
+        if d_from:
+            query = query.filter(col >= _local_midnight_utc(cfg, d_from))
+        if d_to:
+            query = query.filter(col < _local_midnight_utc(cfg, d_to + timedelta(days=1)))
+    today = schedule.to_local(cfg, utcnow()).date()
+    quick = {"Сегодня": (today, today), "Завтра": (today + timedelta(days=1), today + timedelta(days=1)),
+             "Вчера": (today - timedelta(days=1), today - timedelta(days=1)),
+             "7 дней": (today - timedelta(days=6), today)}
     if q:
         like = f"%{q.strip()}%"
         query = query.filter(or_(Order.posting_number.like(like), Order.product_name.like(like),
                                  Order.offer_id.like(like), Order.sku.like(like)))
-    orders = query.order_by(Order.created_at.desc()).limit(500).all()
-    cfg = get_settings(db)
+    order_col = Order.shipment_date if (d_from or d_to) and date_field == "shipment" else Order.created_at
+    orders = query.order_by(order_col.desc()).limit(500).all()
     req = [f["key"] for f in cfg["bot"].get("fields", []) if f.get("required")]
     progress = {o.id: (sum(services.field_filled((o.details or {}).get(k)) for k in req), len(req)) for o in orders}
     # чат заказа (или общий чат покупателя, если заказ его делит с другим своим заказом)
@@ -41,7 +74,8 @@ def orders_page(request: Request, status: str = "", q: str = "", test: int = 0,
         if src and src.chats:
             chat_of[o.id] = src.chats[0].id
     return render(request, "orders.html", orders=orders, status=status, q=q, test=test, cfg=cfg, progress=progress,
-                  chat_of=chat_of)
+                  chat_of=chat_of, date_field=date_field, date_from=d_from.isoformat() if d_from else "",
+                  date_to=d_to.isoformat() if d_to else "", date_fields=DATE_FIELDS, quick=quick)
 
 
 def _get_order(db: Session, order_id: int) -> Order:

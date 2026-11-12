@@ -9,8 +9,20 @@
     </select>
     <input name="q" value="{{ q }}" placeholder="Отправление, товар, артикул">
     <label class="check"><input type="checkbox" name="test" value="1" {{ 'checked' if test }} onchange="this.form.submit()"> тестовые</label>
+    <span class="date-filter">
+      <select name="date_field" title="По какой дате фильтровать">
+        {% for k, v in date_fields.items() %}<option value="{{ k }}" {{ 'selected' if date_field == k }}>{{ v }}</option>{% endfor %}
+      </select>
+      <input type="date" name="date_from" value="{{ date_from }}" title="С даты"> —
+      <input type="date" name="date_to" value="{{ date_to }}" title="По дату (включительно)">
+    </span>
     <button class="btn">Найти</button>
   </form>
+</div>
+<div class="quick-dates small">
+  {% for label, (a, b) in quick.items() %}<a class="btn small {{ 'primary' if date_from == a.isoformat() and date_to == b.isoformat() }}" href="?status={{ status }}&q={{ q|urlencode }}&test={{ test }}&date_field={{ date_field }}&date_from={{ a.isoformat() }}&date_to={{ b.isoformat() }}">{{ label }}</a>{% endfor %}
+  {% if date_from or date_to %}<a class="link" href="?status={{ status }}&q={{ q|urlencode }}&test={{ test }}">✕ сбросить даты</a>
+  <span class="muted">· {{ date_fields[date_field]|lower }} {% if date_from %}с {{ date_from }}{% endif %} {% if date_to %}по {{ date_to }}{% endif %} · найдено {{ orders|length }}{% if orders|length >= 500 %}+ (показаны первые 500){% endif %}</span>{% endif %}
 </div>
 <div class="card flush">
 <table class="table orders">
