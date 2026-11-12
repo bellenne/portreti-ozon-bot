@@ -154,11 +154,12 @@ def layout_px(cm: float) -> int:
     return round(cm / 2.54 * 150)
 
 
-def as_is_check(order: Order, cfg: dict, refs: list | None = None) -> tuple[bool, str]:
+def as_is_check(order: Order, cfg: dict, refs: list | None = None,
+                ignore_wishes: bool = False) -> tuple[bool, str]:
     """Можно ли сделать макет из фото «как есть», без нейросети. Возвращает (да/нет, пояснение)."""
     im = cfg["images"]
     from .wishes import is_no_change
-    if not is_no_change(wish_text(order, cfg)):
+    if not ignore_wishes and not is_no_change(wish_text(order, cfg)):
         return False, "у клиента есть пожелания — нужна обработка"
     photos = usable_photos(order) if refs is None else refs
     if len(photos) != 1:

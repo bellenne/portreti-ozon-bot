@@ -179,6 +179,8 @@ def build_system_prompt(cfg: dict, order: Order) -> str:
             "- клиент просит что-то изменить → layout_accepted=false, в layout_changes перечисли все правки "
             "своими словами, в reply скажи, что правки записаны и дизайнер посмотрит, как это можно сделать, "
             "и если получится — реализует (ничего не обещай: без «сделаем», «конечно», «без проблем»);",
+            "- клиент хочет оставить своё оригинальное фото без обработки («оставьте оригинал», «как на фото») — "
+            "это НЕ согласование: layout_accepted=false;",
             "- клиент задаёт вопрос или ответ непонятен → layout_accepted=null; если не можешь ответить — handoff=true.",
             "",
         ]
@@ -725,6 +727,13 @@ _CHANGE_WORDS = re.compile(
     r"измен|помен|замен|убер|убра|добав|передел|поправ|исправ|светлее|темнее|ярче|бледн|не\s+нрав|не\s+то\b|"
     r"не\s+подход|друг(ой|ую|ого|ие)\b|цветн|ч[её]рно-?бел|надпис|можно\s+ли|а\s+можно|если\s+можно|нужен|нужна|"
     r"нужно|хочу|хотел|лучше\s+бы|только\s+(фон|лицо|глаза)|фон\b", re.I)
+# «оставьте оригинал» в ответ на макет — клиент хочет своё фото без обработки: это правка, а не согласование
+_ORIGINAL = re.compile(r"оригинал|исходн\w*\s*(фото|снимок|вариант|изображен)?|как\s+(на|в)\s+(моём\s+|моем\s+)?(фото|"
+                       r"снимке)|как\s+было|без\s+(обработк|ретуш|нейросет)|не\s+обрабатыва", re.I)
+ORIGINAL_REPLY = ("Поняли вас! Подготовим вариант по вашему оригинальному фото без обработки и пришлём его сюда "
+                  "на проверку.")
+ORIGINAL_HANDOFF_REPLY = ("Поняли вас! Передали дизайнеру: он посмотрит, как сделать макет по вашему оригинальному "
+                          "фото, и пришлёт его сюда на проверку.")
 _YES_ONLY = re.compile(r"^\W*(да|да,?\s*(всё|все)?\s*верно|верно|подтверждаю|отправляйте|печатайте|ок|окей|согласен|"
                        r"согласна|согласовано|да,?\s*отправляйте|да,?\s*печатайте)\W*$", re.I)
 CONFIRM_ASK = ("Правильно понимаю, что макет согласован и его можно отправлять в печать? Если всё верно — "
@@ -746,11 +755,39 @@ def _answers_layout(chat: Chat, new_msgs: list[Message]) -> bool:
         last.text or "").lower()
 
 
+def _keep_original(db: Session, cfg: dict, chat: Chat, order: Order, text: str) -> None:
+    """Клиент просит оставить его фото как есть: макет без нейросети, если фото подходит, иначе — менеджеру."""
+    order.approve_asked_at = None
+    stamp = f"Клиент просит оригинальное фото без обработки: {text.strip()}"
+    order.manager_notes = (order.manager_notes + "\n" + stamp).strip()
+    ok, why = images.as_is_check(order, cfg, ignore_wishes=True)
+    if ok and cfg.get("images", {}).get("enabled") and not (services.dry_run(cfg) and not chat.is_test):
+        try:
+            job = images.create_job(db, order, cfg, skip_generation=True)
+            services.add_note(db, chat, f"🖼 Клиент хочет оригинал — задание #{job.id} «как есть», без нейросети ({why})")
+            services.send_text(db, cfg, chat, ORIGINAL_REPLY, "bot")
+            chat.bot_replies += 1
+            db.commit()
+            return
+        except images.ImageJobError as e:
+            why = str(e)
+    order.status = "ready"
+    services.add_note(db, chat, f"Клиент хочет оригинальное фото без обработки, автоматически «как есть» нельзя: {why}")
+    db.commit()
+    services.send_text(db, cfg, chat, ORIGINAL_HANDOFF_REPLY, "bot")
+    chat.bot_replies += 1
+    handoff(db, cfg, chat, f"клиент хочет оригинал без обработки — сделайте макет «как есть» ({why})"[:500],
+            notify_client=False)
+
+
 def _layout_answer(db: Session, cfg: dict, chat: Chat, order: Order, decision: Decision,
                    new_msgs: list[Message]) -> None:
     job = order.last_image_job
     variants = [j for j in order.image_jobs if j.status == "completed"]
     text = " ".join(m.text or "" for m in new_msgs)
+    if _ORIGINAL.search(text):
+        _keep_original(db, cfg, chat, order, text)
+        return
     if decision.layout_accepted and len(variants) > 1 and _EARLIER_VARIANT.search(text):
         # «давайте первый вариант» — бот не угадывает, какой; выбирает менеджер в заказе
         services.add_note(db, chat, "Клиент выбрал не последний вариант макета — выберите его в заказе "
