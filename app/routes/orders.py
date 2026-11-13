@@ -214,6 +214,22 @@ def copy_photo(order_id: int, att_id: int, target_id: int, request: Request, use
     return RedirectResponse(f"/orders/{order_id}", status_code=303)
 
 
+@router.post("/orders/{order_id}/ship")
+def ship_order(order_id: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = _get_order(db, order_id)
+    cfg = get_settings(db)
+    try:
+        if services.dry_run(cfg):
+            raise services.ShipError("тестовый режим — в Ozon ничего не отправляется")
+        text = services.ship_order(db, cfg, order)
+        images.note_order(db, order, f"{text} — {user.display_name}")
+        db.commit()
+        flash(request, text)
+    except services.ShipError as e:
+        flash(request, f"Не удалось собрать заказ: {e}", "error")
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)
+
+
 @router.get("/orders/{order_id}/photos.zip")
 def photos_zip(order_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     order = _get_order(db, order_id)

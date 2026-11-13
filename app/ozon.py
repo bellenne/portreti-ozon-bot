@@ -211,6 +211,19 @@ class OzonClient:
         return str((data.get("result") or {}).get("chat_id") or data.get("chat_id") or "")
 
     # --- отправления ---
+    def ship_posting(self, posting_number: str, products: list[tuple[int, int]]) -> list[str]:
+        """«Собрать заказ»: всё отправление одной коробкой → статус «Ожидает отгрузки» (awaiting_deliver).
+
+        products — [(sku, количество)]; в API Ozon это product_id. Возвращает номера отправлений после сборки.
+        """
+        self._write("сборка заказа")
+        data = self._post("/v4/posting/fbs/ship", {
+            "posting_number": posting_number,
+            "packages": [{"products": [{"product_id": int(sku), "quantity": int(qty)} for sku, qty in products]}],
+            "with": {"additional_data": False},
+        })
+        return [str(x) for x in (data.get("result") or [])]
+
     def fbs_postings(self, since: datetime, to: datetime, limit: int = 100, cursor: str = "") -> dict:
         """Отправления FBS/rFBS за период. Возвращает {"postings", "cursor", "has_next"}.
 

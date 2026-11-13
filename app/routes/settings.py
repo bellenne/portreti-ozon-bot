@@ -107,6 +107,7 @@ async def settings_save(section: str, request: Request, admin: User = Depends(re
             "webhook_enabled": b("webhook_enabled"),
             "dry_run": b("dry_run"),
             "link_via_start_chat": b("link_via_start_chat"),
+            "auto_ship": b("auto_ship"),
         }
         if g("api_key"):
             values["api_key"] = g("api_key")

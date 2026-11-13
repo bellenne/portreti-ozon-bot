@@ -436,6 +436,41 @@ def merge_wishes(old: str, new: str) -> str:
     return f"{old}; {new}"
 
 
+def ship_products(order: Order) -> list[tuple[int, int]]:
+    """Товары отправления из данных Ozon: [(sku, количество)]."""
+    items = []
+    for p in (order.raw or {}).get("products") or []:
+        sku = str(p.get("sku") or "").strip()
+        if sku.isdigit():
+            items.append((int(sku), int(p.get("quantity") or 1)))
+    if not items and str(order.sku or "").isdigit():
+        items.append((int(order.sku), int(order.quantity or 1)))
+    return items
+
+
+class ShipError(Exception):
+    pass
+
+
+def ship_order(db: Session, cfg: dict, order: Order) -> str:
+    """Собирает заказ в Ozon (awaiting_packaging → awaiting_deliver). Возвращает текст для заметки."""
+    if order.is_test or not order.posting_number:
+        raise ShipError("заказ не связан с отправлением Ozon")
+    if order.ozon_status != "awaiting_packaging":
+        raise ShipError(f"в Ozon статус «{order.ozon_status_label or order.ozon_status or '—'}», "
+                        f"собрать можно только из «Ожидает сборки»")
+    products = ship_products(order)
+    if not products:
+        raise ShipError("нет SKU товаров отправления — обновите заказ из Ozon")
+    try:
+        ozon_client(cfg).ship_posting(order.posting_number, products)
+    except OzonError as e:
+        raise ShipError(str(e)) from e
+    order.ozon_status = "awaiting_deliver"
+    db.commit()
+    return f"📦 Заказ собран в Ozon — «Ожидает отгрузки» ({', '.join(f'{s}×{q}' for s, q in products)})"
+
+
 def missing_items(order: Order, cfg: dict) -> list[str]:
     bot = cfg["bot"]
     missing = []

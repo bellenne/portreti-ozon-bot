@@ -20,6 +20,7 @@
     <label class="check"><input type="checkbox" name="poll_enabled" value="1" {{ 'checked' if o.poll_enabled }}> Опрашивать чаты</label>
     <label>Интервал опроса, сек <input type="number" name="poll_interval" value="{{ o.poll_interval }}" min="5"></label>
   </div>
+  <label class="check"><input type="checkbox" name="auto_ship" value="1" {{ 'checked' if o.auto_ship }}> 📦 Когда файл ушёл в печать — собирать заказ в Ozon (статус «Ожидает отгрузки»)</label>
   <label class="check"><input type="checkbox" name="mark_read" value="1" {{ 'checked' if o.mark_read }}> Отмечать сообщения прочитанными в Ozon после ответа</label>
   <label class="check"><input type="checkbox" name="link_via_start_chat" value="1" {{ 'checked' if o.link_via_start_chat }}> 🔗 В тестовом режиме тоже искать чаты новых заказов (<code>/v1/chat/start</code>) — чтобы чаты сразу привязывались к отправлениям; приветствие при этом не отправляется, а записывается как тестовое</label>
   <label class="check"><input type="checkbox" name="dry_run" value="1" {{ 'checked' if o.dry_run }}> 🧪 <b>Тестовый режим</b> — бот читает чаты и заказы и записывает, что ответил бы, но в Ozon ничего не отправляется (сообщения, файлы, отметки о прочтении), макеты и заказы MES не создаются</label>

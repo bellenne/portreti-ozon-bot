@@ -62,6 +62,7 @@ DEFAULTS: dict[str, dict] = {
         "dry_run": True,
         # в тестовом режиме тоже искать чаты новых заказов через /v1/chat/start (приветствие не отправляется)
         "link_via_start_chat": False,
+        "auto_ship": True,            # файл ушёл в печать → «Собрать заказ» в Ozon (ожидает отгрузки)
         "webhook_enabled": False,
         "webhook_token": "",
     },

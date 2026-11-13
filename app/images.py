@@ -887,6 +887,25 @@ def retry_placement(db: Session, placement: Placement) -> None:
     db.commit()
 
 
+def auto_ship(db: Session, order: Order) -> None:
+    """Файлы заказа в печати → собираем заказ в Ozon. Ошибка не мешает печати: пишем в заказ, менеджер соберёт сам."""
+    from .settings_store import get_settings
+
+    cfg = get_settings(db)
+    if not cfg["ozon"].get("auto_ship", True) or order.is_test or order.ozon_status != "awaiting_packaging":
+        return
+    if services.dry_run(cfg):
+        note_order(db, order, "🧪 Тестовый режим: в боевом режиме заказ был бы собран в Ozon (ожидает отгрузки)")
+        return
+    try:
+        note_order(db, order, services.ship_order(db, cfg, order))
+    except services.ShipError as e:
+        log.warning("Сборка заказа %s в Ozon не удалась: %s", order.posting_number, e)
+        note_order(db, order, f"⚠ Не удалось собрать заказ в Ozon: {e}. Соберите его вручную "
+                              f"(кнопка «📦 Собрать в Ozon» в заказе или в личном кабинете).",
+                   attention=True, reason="заказ не собран в Ozon")
+
+
 def handle_placement_report(db: Session, job_id: int, worker_installation: str, payload: dict) -> str:
     placement = db.query(Placement).filter(Placement.operation_id == str(payload.get("operation_id"))).first()
     if (not placement or placement.job.worker_number != job_id or placement.worker_instance_id != worker_installation
@@ -910,10 +929,13 @@ def handle_placement_report(db: Session, job_id: int, worker_installation: str, 
         placement.status = "finished" if done else "failed"
         order = placement.target_order
         if done:
-            if not any(p.status in ("mes", "pending") for p in order.placements if p.id != placement.id):
+            all_done = not any(p.status in ("mes", "pending") for p in order.placements if p.id != placement.id)
+            if all_done:
                 order.status = "placed"  # все размещения заказа (макеты разных картин) закончены
             note_order(db, order, f"🖨 Файлы в производственной папке: "
                                   + ", ".join(f["filename"] for f in placement.files))
+            if all_done:
+                auto_ship(db, order)
         else:
             errors = "; ".join(f"{f['filename']}: {f.get('error', 'ошибка')}" for f in placement.files
                                if f.get("status") != "completed")
