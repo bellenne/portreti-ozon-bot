@@ -63,6 +63,29 @@ def input_image(token: str, index: int):
     return FileResponse(path)
 
 
+MAX_PROOF = 15 * 1024 * 1024
+
+
+@router.post("/jobs/{job_id}/placement-proof")
+async def placement_proof(job_id: int, request: Request):
+    with SessionLocal() as db:
+        cfg = get_settings(db)
+    worker, err = _auth(request, cfg)
+    if err:
+        return err
+    form = await request.form()
+    shot = form.get("screenshot")
+    content = await shot.read(MAX_PROOF + 1) if shot is not None and hasattr(shot, "read") else None
+    try:
+        with SessionLocal() as db:
+            proof = images.handle_placement_proof(db, job_id, worker, {k: form.get(k) for k in (
+                "operation_id", "serial", "taken_at", "error")}, content or None)
+            return {"ok": True, "proof_id": proof.id}
+    except images.WorkerReportError as e:
+        log.info("placement proof rejected: job=%s %s", job_id, e.detail)
+        return _detail(e.status, e.detail)
+
+
 @router.post("/jobs/{job_id}")
 async def job_report(job_id: int, request: Request):
     with SessionLocal() as db:

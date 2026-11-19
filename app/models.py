@@ -498,6 +498,10 @@ class Placement(Base):
 
     job: Mapped[ImageJob] = relationship(back_populates="placements")
     order: Mapped["Order"] = relationship(back_populates="placements")
+    proofs: Mapped[list["PlacementProof"]] = relationship(back_populates="placement", order_by="PlacementProof.id")
+
+    def proofs_for(self, serial: int) -> list["PlacementProof"]:
+        return [x for x in self.proofs if x.serial == serial]
 
     @property
     def target_order(self) -> "Order":
@@ -507,6 +511,22 @@ class Placement(Base):
     @property
     def status_label(self) -> str:
         return PLACEMENT_STATUSES.get(self.status, self.status)
+
+
+class PlacementProof(Base):
+    """Скриншот папки печати от воркера: файл размещения физически лежит в папке (или почему снимка нет)."""
+    __tablename__ = "placement_proofs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    placement_id: Mapped[int] = mapped_column(ForeignKey("placements.id"), index=True)
+    serial: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    path: Mapped[str] = mapped_column(String(512), default="")  # относительно MEDIA_DIR; пусто — снимка нет
+    error: Mapped[str] = mapped_column(Text, default="")
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    placement: Mapped[Placement] = relationship(back_populates="proofs")
 
 
 PLACEMENT_STATUSES = {

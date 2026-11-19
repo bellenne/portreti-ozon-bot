@@ -570,6 +570,19 @@ def placement_mes_retry(order_id: int, placement_id: int, request: Request, rebu
     return RedirectResponse(f"/orders/{order_id}#layout", status_code=303)
 
 
+@router.get("/placement-proofs/{proof_id}")
+def proof_image(proof_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from ..config import MEDIA_DIR
+    from ..models import PlacementProof
+
+    proof = db.get(PlacementProof, proof_id)
+    path = (MEDIA_DIR / proof.path) if proof and proof.path else None
+    if not path or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline",
+                        filename=f"dostavka_{proof.filename or proof_id}.jpg")
+
+
 @router.get("/image-jobs/{job_id}/preview")
 def job_preview(job_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     job = db.get(ImageJob, job_id)

@@ -25,7 +25,7 @@
       · <span class="{{ 'ok-text' if p.status == 'finished' else ('warn-text' if p.status in ['failed', 'mes_failed'] else 'muted') }}">{{ statuses.get(p.status, p.status) }}</span>
       <span class="small muted">· {{ p.created_at|dt('%d.%m %H:%M') }}</span>
       <ul class="small">
-        {% for f in p.files %}<li><code>{{ f.filename }}</code>{% if f.status == 'completed' %} ✓{% elif f.status == 'failed' %} <span class="warn-text">✕ {{ f.error }}</span>{% elif f.status == 'pending' %} …{% endif %}</li>
+        {% for f in p.files %}<li><code>{{ f.filename }}</code>{% if f.status == 'completed' %} ✓{% elif f.status == 'failed' %} <span class="warn-text">✕ {{ f.error }}</span>{% elif f.status == 'pending' %} …{% endif %}{% for x in p.proofs_for(f.serial) %} {% if x.path %}<a href="/placement-proofs/{{ x.id }}" target="_blank" title="Скрин папки печати {{ x.taken_at|dt('%d.%m %H:%M:%S') }}">📸 {{ x.taken_at|dt('%d.%m %H:%M') }}</a>{% else %}<span class="warn-text" title="{{ x.error }}">📸✕ {{ x.taken_at|dt('%d.%m %H:%M') }}</span>{% endif %}{% endfor %}</li>
         {% else %}<li class="muted">файлов от MES ещё нет</li>{% endfor %}
       </ul>
       {% if p.error %}<p class="small warn-text">{{ p.error }}</p>{% endif %}

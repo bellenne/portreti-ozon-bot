@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from . import mes, schedule, services, wishes
 from .config import MEDIA_DIR
-from .models import Chat, ImageJob, Order, Placement, User, utcnow
+from .models import Chat, ImageJob, Order, Placement, PlacementProof, User, utcnow
 from .settings_store import IMAGE_MODELS
 
 log = logging.getLogger(__name__)
@@ -467,6 +467,9 @@ def placement_payload(p: Placement) -> dict:
         "destination": {"kind": "worker_print_directory"},
         "print_files": [{k: f[k] for k in ("serial", "instance_code", "layout_key", "filename")} for f in p.files],
         "pending_serials": p.pending_serials,
+        # для подписи на скриншоте доставки
+        "external_order_id": p.mes_order_id or "",
+        "posting_number": p.target_order.posting_number or "",
     }
 
 
@@ -909,6 +912,53 @@ def retry_placement(db: Session, placement: Placement) -> None:
     placement.status = "pending"
     placement.error = ""
     db.commit()
+
+
+MAX_PROOF = 15 * 1024 * 1024
+
+
+def handle_placement_proof(db: Session, job_id: int, worker_installation: str, form: dict,
+                           content: bytes | None) -> PlacementProof:
+    """Скриншот папки печати от воркера: сохраняем и пишем в заказ. Неудачный снимок — внимание менеджеру."""
+    from datetime import datetime, timezone
+
+    placement = db.query(Placement).filter(Placement.operation_id == str(form.get("operation_id") or "")).first()
+    if (not placement or placement.job.worker_number != job_id
+            or placement.worker_instance_id != worker_installation):
+        raise WorkerReportError(404, "placement_operation_unknown")
+    try:
+        serial = int(form.get("serial") or 0)
+    except ValueError:
+        serial = 0
+    file = next((f for f in placement.files if f.get("serial") == serial), None)
+    if file is None:
+        raise WorkerReportError(422, "placement_serial_unknown")
+    if content is not None and (len(content) > MAX_PROOF or not content.startswith(b"\xff\xd8")):
+        raise WorkerReportError(422, "placement_proof_invalid")
+    try:
+        taken = datetime.fromisoformat(str(form.get("taken_at") or ""))
+        taken = (taken.astimezone(timezone.utc) if taken.tzinfo else taken).replace(tzinfo=None)
+    except ValueError:
+        taken = None
+    proof = PlacementProof(placement_id=placement.id, serial=serial, filename=file.get("filename", ""),
+                           error="" if content else (str(form.get("error") or "") or "воркер не прислал снимок")[:1000],
+                           taken_at=taken)
+    db.add(proof)
+    db.flush()
+    if content:
+        rel = f"proofs/{placement.id}/{proof.id}.jpg"
+        (MEDIA_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
+        (MEDIA_DIR / rel).write_bytes(content)
+        proof.path = rel
+    order = placement.target_order
+    if proof.path:
+        note_order(db, order, f"📸 Скрин доставки в папку печати: {proof.filename}")
+    else:
+        note_order(db, order, f"⚠ Нет скрина доставки {proof.filename}: {proof.error}. Файл размещён, "
+                              f"но подтверждения снимком нет — проверьте экран машины воркера.",
+                   attention=True, reason="нет скриншота доставки в папку печати")
+    db.commit()
+    return proof
 
 
 def auto_ship(db: Session, order: Order) -> None:
