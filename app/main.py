@@ -11,7 +11,7 @@ from . import worker as worker_mod
 from .config import ADMIN_PASSWORD, ADMIN_USERNAME, SECRET_KEY, WORKER_ENABLED
 from .db import Base, SessionLocal, engine
 from .models import User
-from .routes import auth, chats, dashboard, folio, orders, review, settings, users, webhook
+from .routes import admin, auth, chats, dashboard, folio, orders, review, settings, users, webhook
 from .security import LoginRequired, hash_password
 from .settings_store import get_settings
 from .web import render, set_timezone
@@ -78,7 +78,8 @@ app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, session_cookie="por
                    max_age=14 * 24 * 3600, same_site="lax")
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
-for r in (auth.router, dashboard.router, chats.router, orders.router, review.router, users.router, settings.router,
+for r in (auth.router, dashboard.router, chats.router, orders.router, review.router, admin.router, users.router,
+          settings.router,
           webhook.router, folio.router):
     app.include_router(r)
 

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Повторная печать{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Повторная печать</h1></div>
+<div class="card">
+  <form method="get" action="/admin/reprint" class="filters">
+    <input name="q" value="{{ q }}" placeholder="Номер отправления или заказа Ozon" autofocus required>
+    <button class="btn primary">Найти</button>
+  </form>
+  <p class="small muted">Файл кладётся в папку печати ещё раз под тем же именем от MES (новый заказ в MES не создаётся).
+    Если файла в папке нет — воркер скопирует его заново; если там лежит тот же файл — просто подтвердит;
+    если под этим именем лежит другой файл — будет ошибка, его нужно сначала удалить из папки.</p>
+</div>
+{% if q and not orders %}<div class="card"><p class="muted">Заказ «{{ q }}» не найден.</p></div>{% endif %}
+{% for o in orders %}
+<section class="card">
+  <h2><a href="/orders/{{ o.id }}#layout">{{ o.title }}</a> <span class="badge st-{{ o.status }}">{{ o.status_label }}</span>
+    {% if o.ozon_status %}<span class="small muted">Ozon: {{ o.ozon_status_label }}</span>{% endif %}</h2>
+  <p class="small muted">{{ o.product_name|truncate(100) }}</p>
+  {% if not o.placements %}<p class="muted">Заказ ещё не отправляли в печать — сначала отправьте макет в печать из заказа.</p>{% endif %}
+  {% for p in o.placements|reverse %}
+  <div class="reprint">
+    <div>
+      <b>Размещение #{{ p.id }}</b> · макет #{{ p.job_id }}{% if p.mes_order_id %} · MES #{{ p.mes_order_id }}{% endif %}
+      · <span class="{{ 'ok-text' if p.status == 'finished' else ('warn-text' if p.status in ['failed', 'mes_failed'] else 'muted') }}">{{ statuses.get(p.status, p.status) }}</span>
+      <span class="small muted">· {{ p.created_at|dt('%d.%m %H:%M') }}</span>
+      <ul class="small">
+        {% for f in p.files %}<li><code>{{ f.filename }}</code>{% if f.status == 'completed' %} ✓{% elif f.status == 'failed' %} <span class="warn-text">✕ {{ f.error }}</span>{% elif f.status == 'pending' %} …{% endif %}</li>
+        {% else %}<li class="muted">файлов от MES ещё нет</li>{% endfor %}
+      </ul>
+      {% if p.error %}<p class="small warn-text">{{ p.error }}</p>{% endif %}
+      {% if p.status == 'pending' and seen.worker_id and seen.worker_id != p.worker_instance_id %}
+      <p class="small warn-text">Размещение назначено воркеру {{ p.worker_instance_id[:8] }}, а сейчас на связи {{ seen.worker_id[:8] }} — этот воркер его не возьмёт.</p>{% endif %}
+    </div>
+    {% if p.status in ['finished', 'failed'] and p.files %}
+    <form method="post" action="/admin/reprint/{{ p.id }}" onsubmit="return confirm('Положить файлы размещения #{{ p.id }} в папку печати ещё раз?')">
+      <button class="btn primary">🔁 Повторить печать</button>
+    </form>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

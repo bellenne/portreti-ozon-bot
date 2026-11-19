@@ -18,6 +18,7 @@
       <a href="/orders" class="{{ 'active' if p.startswith('/orders') }}">Заказы</a>
       {% set rc = review_count() %}<a href="/review" class="{{ 'active' if p.startswith('/review') }}">Макеты на одобрение{% if rc %} <span class="nav-count">{{ rc }}</span>{% endif %}</a>
       {% if user.is_admin %}
+      <a href="/admin/reprint" class="{{ 'active' if p.startswith('/admin/reprint') }}">Повторная печать</a>
       <a href="/users" class="{{ 'active' if p.startswith('/users') }}">Пользователи</a>
       <a href="/settings" class="{{ 'active' if p.startswith('/settings') }}">Настройки</a>
       {% endif %}

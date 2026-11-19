@@ -876,6 +876,30 @@ def place_slots(db: Session, cfg: dict, order: Order, slots: list, user: User | 
     return placement
 
 
+def reprint_placement(db: Session, placement: Placement, user: User) -> None:
+    """Положить файлы размещения в папку печати ещё раз — той же операцией воркера, под теми же именами MES.
+
+    Воркер помнит операцию: если файла в папке нет — копирует заново, если там тот же файл — просто подтверждает,
+    если под этим именем лежит другой файл — сообщает ошибку. Новый заказ в MES не создаётся.
+    """
+    if placement.status not in ("finished", "failed"):
+        raise ImageJobError("Повторить можно только завершённое размещение (или с ошибкой)")
+    if not placement.files or not placement.operation_id:
+        raise ImageJobError("У размещения нет файлов от MES")
+    order = placement.target_order
+    if any(p.status in ("mes", "pending") for p in order.placements):
+        raise ImageJobError("По заказу уже выполняется размещение — дождитесь результата")
+    keep = ("serial", "instance_code", "layout_key", "filename", "mes_serial")
+    placement.files = [{k: f[k] for k in keep if k in f} | {"status": "pending"} for f in placement.files]
+    placement.pending_serials = [f["serial"] for f in placement.files]
+    placement.claim_token = str(uuid.uuid4())
+    placement.status = "pending"
+    placement.error = ""
+    note_order(db, order, f"🔁 {user.display_name}: повторная отправка в печать — "
+                          + ", ".join(f["filename"] for f in placement.files))
+    db.commit()
+
+
 def retry_placement(db: Session, placement: Placement) -> None:
     if placement.status != "failed":
         raise ImageJobError("Повторить можно только размещение с ошибкой")

@@ -242,3 +242,6 @@ label.inline { display: inline-flex; align-items: center; gap: 4px; font-weight:
 
 .date-filter { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .quick-dates { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+
+.reprint { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--border, #ddd); flex-wrap: wrap; }
+.reprint ul { margin: 6px 0 0; padding-left: 18px; }
