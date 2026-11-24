@@ -101,6 +101,7 @@ def order_page(order_id: int, request: Request, user: User = Depends(current_use
                   usable_photos=len(images.usable_photos(order)), JOB_STATUSES=IMAGE_JOB_STATUSES,
                   correction_base=images.correction_base(order), corrections_used=images.corrections_used(order),
                   printing_job=images.printing_job(order), mes_named=images.mes_named_placement(order),
+                  mes_candidates=images.mes_named_candidates(order),
                   **_print_context(db, order))
 
 
@@ -516,7 +517,8 @@ async def image_job_action(order_id: int, job_id: int, action: str, request: Req
             images.approve_and_place(db, cfg, job, user, "вручную", copies=int(copies) if copies.isdigit() else 1)
             flash(request, f"Макет #{job.id} отправлен в печать")
         elif action == "replace-print":
-            images.place_with_mes_names(db, cfg, job, user)
+            rid = str(form.get("replace", ""))
+            images.place_with_mes_names(db, cfg, job, user, int(rid) if rid.isdigit() else None)
             flash(request, f"Макет #{job.id} отправлен в печать под именем из MES")
         elif action == "approve":
             images.mark_approved(db, job, user, "вручную")

@@ -175,9 +175,25 @@
         {% if order.approved_job_id == job.id %}<p class="small"><span class="badge st-ready">✅ согласован</span></p>{% endif %}
         {% if job.status == 'completed' and mes_named and not job.placements|selectattr('status', 'in', ['mes', 'pending', 'finished'])|list %}
         <div class="actions">
+          {% set own = job.placements|selectattr('mes_order_id')|selectattr('files')|list %}
+          {% if own %}{% set mine = own|last %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/replace-print"
+                onsubmit="return confirm('Снова отправить макет #{{ job.id }} в печать под его именем:\n{{ mine.files|map(attribute='filename')|join(', ') }}?\n\nЕсли этот файл ещё лежит в папке печати, воркер просто подтвердит его; если папку почистили — положит заново.')">
+            <button class="btn small primary">🔁 Снова в печать под своим именем (MES #{{ mine.mes_order_id }})</button></form>
+          {% elif mes_candidates|length > 1 %}
+          <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/replace-print" class="inline-form"
+                onsubmit="return confirm('Макет #{{ job.id }} займёт имя выбранной картины, её прежний макет будет снят с печати. Сначала удалите из папки печати старый файл этой картины — воркер не перезаписывает файлы.')">
+            <label class="inline small">Заменить картину
+              <select name="replace" required>
+                <option value="">— выберите —</option>
+                {% for c in mes_candidates %}<option value="{{ c.id }}">макет #{{ c.job_id }} · {{ c.files|map(attribute='filename')|join(', ')|truncate(70) }}</option>{% endfor %}
+              </select></label>
+            <button class="btn small primary">🔁 В печать под имя из MES</button></form>
+          {% else %}
           <form method="post" action="/orders/{{ order.id }}/image-job/{{ job.id }}/replace-print"
                 onsubmit="return confirm('Отправить макет #{{ job.id }} в печать под именем из заказа MES #{{ mes_named.mes_order_id }}?\n\nНовый заказ в MES не создаётся. Сначала удалите из папки печати старый файл:\n{{ mes_named.files|map(attribute='filename')|join(', ') }}\n\nВоркер не перезаписывает файлы — если старый файл на месте, размещение не пройдёт.')">
             <button class="btn small primary">🔁 В печать под имя из MES #{{ mes_named.mes_order_id }}</button></form>
+          {% endif %}
         </div>
         {% elif job.status == 'completed' and not printing_job %}
         <div class="actions">

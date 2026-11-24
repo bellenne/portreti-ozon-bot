@@ -709,28 +709,79 @@ def mes_named_placement(order: Order) -> Placement | None:
     return max(found, key=lambda p: p.id) if found else None
 
 
-def place_with_mes_names(db: Session, cfg: dict, job: ImageJob, user: User | None) -> Placement:
-    """Отправить в печать макет job под теми же именами, что уже выдал MES по этому заказу.
+def mes_named_candidates(order: Order) -> list[Placement]:
+    """Картины заказа, уже получившие имена от MES: по каждому набору имён — последнее размещение."""
+    latest: dict[tuple, Placement] = {}
+    for pl in order.placements:
+        if pl.files and pl.mes_order_id and pl.status in ("finished", "failed", "withdrawn"):
+            key = tuple(sorted(f["filename"] for f in pl.files))
+            if key not in latest or pl.id > latest[key].id:
+                latest[key] = pl
+    return sorted(latest.values(), key=lambda pl: [f["filename"] for f in pl.files])
 
-    Новый заказ в MES не создаётся (повтор с другим макетом MES отклонил бы как конфликт). Прежнее размещение
-    помечается снятым; старый файл в папке печати нужно удалить — воркер не перезаписывает файлы.
+
+def own_mes_placement(job: ImageJob) -> Placement | None:
+    """Прежнее размещение этого же макета с именами MES — повторять надо его (воркер помнит операцию макета)."""
+    own = [pl for pl in job.placements if pl.files and pl.mes_order_id and pl.status in ("finished", "failed", "withdrawn")]
+    return max(own, key=lambda pl: pl.id) if own else None
+
+
+def place_with_mes_names(db: Session, cfg: dict, job: ImageJob, user: User | None,
+                         replace_id: int | None = None) -> Placement:
+    """Отправить в печать макет job под именами, которые MES уже выдал по этому заказу.
+
+    Новый заказ в MES не создаётся. Если этот макет уже печатался — повторяется его собственное размещение
+    (то же имя файла, та же операция воркера). Если это другой макет — он занимает имя выбранной картины
+    (replace_id; в заказе с одной картиной выбирать не нужно), прежнее размещение помечается снятым.
+    Старый файл с этим именем нужно удалить из папки печати — воркер не перезаписывает файлы.
     """
     order = job.order
-    old = mes_named_placement(order)
-    if not old:
-        raise ImageJobError("По заказу ещё нет имён файлов от MES — используйте обычную отправку в печать")
     if job.status != "completed" or not job.print_file:
         raise ImageJobError("Нет готового печатного файла")
     if not job.claimed_by:
         raise ImageJobError("Неизвестно, какой воркер делал макет")
-    busy = [p for p in order.placements if p.status in ("mes", "pending")]
-    if busy:
+    if [pl for pl in order.placements if pl.status in ("mes", "pending")]:
         raise ImageJobError("Размещение уже выполняется — дождитесь результата")
+    who = user.display_name if user else "бот"
+    names = lambda pl: ", ".join(f["filename"] for f in pl.files)  # noqa: E731
+
+    own = own_mes_placement(job)
+    if own is not None:
+        # тот же макет: повторяем его размещение; другие макеты под этими именами снимаем
+        mine = {f["filename"] for f in own.files}
+        for pl in order.placements:
+            if pl.id != own.id and pl.status != "withdrawn" and mine & {f["filename"] for f in pl.files or []}:
+                pl.status = "withdrawn"
+        if own.status == "withdrawn":
+            own.status = "finished"
+        keep = ("serial", "instance_code", "layout_key", "filename", "mes_serial")
+        own.files = [{k: f[k] for k in keep if k in f} | {"status": "pending"} for f in own.files]
+        own.pending_serials = [f["serial"] for f in own.files]
+        own.claim_token = str(uuid.uuid4())
+        own.status, own.error = "pending", ""
+        order.status = "approved"
+        order.approved_job_id = job.id
+        note_order(db, order, f"🔁 {who}: в печать снова макет #{job.id} под его именем из заказа MES "
+                              f"#{own.mes_order_id}: {names(own)}")
+        db.commit()
+        return own
+
+    candidates = mes_named_candidates(order)
+    if not candidates:
+        raise ImageJobError("По заказу ещё нет имён файлов от MES — используйте обычную отправку в печать")
+    if replace_id is not None:
+        old = next((pl for pl in candidates if pl.id == replace_id), None)
+        if old is None:
+            raise ImageJobError("Выбранная картина не найдена — обновите страницу")
+    elif len(candidates) == 1:
+        old = candidates[0]
+    else:
+        raise ImageJobError(f"В заказе несколько картин — выберите, какую заменяет макет #{job.id}")
     if old.status != "withdrawn":
         old.status = "withdrawn"
-    for p in order.placements:  # неудачная попытка создать второй заказ в MES (обычно конфликт) больше не нужна
-        if p.status == "mes_failed":
-            p.status = "withdrawn"
+    for pl in order.placements:  # неудачная попытка создать второй заказ в MES (обычно конфликт) больше не нужна
+        if pl.status == "mes_failed":
+            pl.status = "withdrawn"
     files = [{k: f[k] for k in ("serial", "instance_code", "layout_key", "filename") if k in f}
              | {"status": "pending", **({"mes_serial": f["mes_serial"]} if "mes_serial" in f else {})}
              for f in old.files]
@@ -741,11 +792,11 @@ def place_with_mes_names(db: Session, cfg: dict, job: ImageJob, user: User | Non
                           mes_order_id=old.mes_order_id)
     db.add(placement)
     order.status = "approved"
-    order.approved_job_id = job.id
-    who = user.display_name if user else "бот"
-    note_order(db, order, f"🔁 {who}: в печать макет #{job.id} под именами заказа MES #{old.mes_order_id} "
-                          f"(вместо макета #{old.job_id}): " + ", ".join(f["filename"] for f in files)
-                          + ". Старый файл с этим именем должен быть удалён из папки печати.")
+    if len(candidates) == 1 or order.approved_job_id == old.job_id:
+        order.approved_job_id = job.id
+    note_order(db, order, f"🔁 {who}: в печать макет #{job.id} под именем заказа MES #{old.mes_order_id} "
+                          f"(вместо макета #{old.job_id}): {names(placement)}"
+                          ". Старый файл с этим именем должен быть удалён из папки печати.")
     db.commit()
     return placement
 
