@@ -886,8 +886,8 @@ def print_group(db: Session, order: Order) -> list[Order]:
 
 
 def place_slots(db: Session, cfg: dict, order: Order, slots: list, user: User | None) -> Placement:
-    """В печать заказ на несколько картин: slots — [[id макета, копий], …] по картине. Один заказ MES на отправление,
-    его файлы раскладываются по макетам по порядку."""
+    """В печать заказ на несколько картин: slots — [[id макета, копий], …] по картине. Каждая картина — своя
+    позиция MES (свой item_id, размер и макет); MES объединяет их в один заказ по номеру отправления."""
     n = max(1, int(order.quantity or 1))
     if len(slots) != n or not all(s and s[0] for s in slots):
         raise ImageJobError(f"{order.title}: выберите макет для каждой картины ({n} шт.)")
@@ -898,36 +898,36 @@ def place_slots(db: Session, cfg: dict, order: Order, slots: list, user: User | 
     if not cfg.get("mes", {}).get("enabled"):
         raise ImageJobError("Отправка в печать идёт через MES (она выдаёт имена файлов) — включите MES в настройках")
     group = {o.id for o in services.order_group(db, order)}
-    files: list[int] = []
-    master = None
+    jobs: list[tuple[ImageJob, int]] = []
     for jid, copies in slots:
         job = db.get(ImageJob, int(jid))
         if not job or job.order_id not in group or job.status != "completed" or not job.print_file:
             raise ImageJobError(f"Макет #{jid} не готов или не из этого чата")
         if not job.claimed_by:
             raise ImageJobError(f"Макет #{jid}: неизвестно, какой воркер его делал")
-        master = master or job
-        if sorted((job.width_cm, job.height_cm)) != sorted((master.width_cm, master.height_cm)):
-            raise ImageJobError(f"Макет #{job.id} другого размера ({job.width_cm:g}×{job.height_cm:g} см), "
-                                f"чем #{master.id} ({master.width_cm:g}×{master.height_cm:g} см)")
-        files += [job.id] * max(1, min(int(copies or 1), 20))
-    placement = Placement(job_id=master.id, order_id=order.id, operation_id=str(uuid.uuid4()),
-                          claim_token=str(uuid.uuid4()), layout_version=f"job-{master.id}-order-{order.id}",
-                          worker_instance_id=master.claimed_by, slot_jobs=files)
-    try:
-        mes.start(db, cfg, placement, master, order)
-    except mes.MesError as e:
-        raise ImageJobError(f"Нельзя создать заказ в MES: {e}") from e
-    placement.files, placement.pending_serials = [], []
-    db.add(placement)
+        jobs.append((job, max(1, min(int(copies or 1), 20))))
+    placements = []
+    for i, (job, copies) in enumerate(jobs, 1):  # размеры картин могут различаться — у каждой позиции свой
+        placement = Placement(job_id=job.id, order_id=order.id, operation_id=str(uuid.uuid4()),
+                              claim_token=str(uuid.uuid4()), layout_version=f"job-{job.id}-order-{order.id}-{i}",
+                              worker_instance_id=job.claimed_by, slot_jobs=[job.id] * copies)
+        try:
+            mes.start(db, cfg, placement, job, order, item_no=i)
+        except mes.MesError as e:
+            raise ImageJobError(f"Нельзя создать заказ в MES (картина {i}): {e}") from e
+        placement.files, placement.pending_serials = [], []
+        placements.append(placement)
+    db.add_all(placements)
     order.status = "approved"
-    order.approved_job_id = master.id
+    order.approved_job_id = jobs[0][0].id
     order.print_slots = [[int(j), int(c or 1)] for j, c in slots]
     who = user.display_name if user else "бот"
-    parts = [f"картина {i}: макет #{j}" + (f" ×{c}" if int(c or 1) > 1 else "") for i, (j, c) in enumerate(slots, 1)]
-    note_order(db, order, f"🖨 {who}: в печать {', '.join(parts)} — всего файлов {len(files)}; создаём заказ в MES")
+    parts = [f"картина {i}: макет #{job.id} {job.width_cm:g}×{job.height_cm:g} см" + (f" ×{c}" if c > 1 else "")
+             for i, (job, c) in enumerate(jobs, 1)]
+    note_order(db, order, f"🖨 {who}: в печать {', '.join(parts)} — отдельными позициями MES ({len(jobs)}); "
+                          "создаём заказ в MES")
     db.commit()
-    return placement
+    return placements[0]
 
 
 def reprint_placement(db: Session, placement: Placement, user: User) -> None:
@@ -1054,7 +1054,9 @@ def handle_placement_report(db: Session, job_id: int, worker_installation: str, 
         placement.status = "finished" if done else "failed"
         order = placement.target_order
         if done:
-            all_done = not any(p.status in ("mes", "pending") for p in order.placements if p.id != placement.id)
+            # позиция другой картины, не принятая MES, тоже не даёт собрать заказ: её ещё нечем печатать
+            all_done = not any(p.status in ("mes", "mes_failed", "pending")
+                               for p in order.placements if p.id != placement.id)
             if all_done:
                 order.status = "placed"  # все размещения заказа (макеты разных картин) закончены
             note_order(db, order, f"🖨 Файлы в производственной папке: "

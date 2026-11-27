@@ -52,7 +52,9 @@ def order_number_of(order) -> str:
     return pn.rsplit("-", 1)[0] if pn.count("-") >= 2 else pn
 
 
-def build_payload(cfg: dict, job, order=None, quantity: int | None = None) -> dict:
+def build_payload(cfg: dict, job, order=None, quantity: int | None = None, item_no: int = 1) -> dict:
+    """item_no — номер картины в заказе: каждая картина — своя позиция MES (свой item_id, размер, макет).
+    Первая картина сохраняет прежний item_id без суффикса."""
     order = order or job.order
     m = cfg["mes"]
     if order.is_test or not order.posting_number:
@@ -72,7 +74,8 @@ def build_payload(cfg: dict, job, order=None, quantity: int | None = None) -> di
             "shop_id": int(m["shop_id"]),
             "order_number": order_number_of(order)[:255],
             "posting_number": order.posting_number[:255],
-            "item_id": f"{m.get('item_prefix') or 'portreti'}-{order.id}"[:255],
+            "item_id": (f"{m.get('item_prefix') or 'portreti'}-{order.id}"
+                        + (f"-{item_no}" if item_no > 1 else ""))[:255],
             "offer_id": order.offer_id[:255],
             "width_cm": num(job.width_cm),
             "height_cm": num(job.height_cm),
@@ -138,10 +141,16 @@ def _backoff(attempts: int) -> timedelta:
     return timedelta(seconds=min(15 * 2 ** min(attempts - 1, 6), 900))
 
 
-def start(db: Session, cfg: dict, placement: Placement, job=None, order=None) -> None:
-    """Готовит запрос в MES (тело и ключ фиксируются один раз). Количество — по числу выбранных файлов."""
+def start(db: Session, cfg: dict, placement: Placement, job=None, order=None, item_no: int | None = None) -> None:
+    """Готовит запрос в MES (тело и ключ фиксируются один раз). Количество — по числу выбранных файлов.
+    При пересборке тела номер позиции берётся из прежнего item_id, чтобы позиция не сменилась."""
+    if item_no is None:
+        old = str((placement.mes_payload or {}).get("order", {}).get("item_id") or "")
+        base = f"{cfg['mes'].get('item_prefix') or 'portreti'}-{(order or placement.target_order).id}-"
+        rest = old[len(base):] if old.startswith(base) else ""
+        item_no = int(rest) if rest.isdigit() else 1
     placement.mes_payload = build_payload(cfg, job or placement.job, order or placement.target_order,
-                                          len(placement.slot_jobs or []) or None)
+                                          len(placement.slot_jobs or []) or None, item_no)
     placement.mes_idempotency_key = str(uuid.uuid4())
     placement.status = "mes"
     placement.mes_attempts = 0
