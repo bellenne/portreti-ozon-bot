@@ -79,6 +79,7 @@ def price_amount(value) -> float:
 
 
 OZON_STATUSES = {
+    "mixed": "У отправлений разные статусы",
     "awaiting_registration": "Ожидает регистрации", "acceptance_in_progress": "Идёт приёмка",
     "awaiting_approve": "Ожидает подтверждения", "awaiting_packaging": "Ожидает упаковки",
     "awaiting_deliver": "Ожидается отправка", "arbitration": "Арбитраж", "client_arbitration": "Арбитраж клиента",
@@ -93,6 +94,8 @@ class Order(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     posting_number: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     order_number: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    # Номера отдельных упаковок заказа и последние статусы из Ozon.
+    split_postings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ozon_status: Mapped[str] = mapped_column(String(64), default="")
     product_name: Mapped[str] = mapped_column(Text, default="")
     offer_id: Mapped[str] = mapped_column(String(128), default="")
@@ -135,6 +138,11 @@ class Order(Base):
     @property
     def status_label(self) -> str:
         return ORDER_STATUSES.get(self.status, self.status)
+
+    @property
+    def package_labels(self) -> dict[str, str]:
+        return {number: OZON_STATUSES.get(status, status)
+                for number, status in (self.split_postings or {}).items()}
 
     @property
     def overdue(self):

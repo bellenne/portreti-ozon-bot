@@ -8,6 +8,7 @@ import time
 from datetime import timedelta
 
 from sqlalchemy import func
+from sqlalchemy.orm import load_only
 
 from . import agent, images, mes, reminders, services
 from .db import SessionLocal
@@ -274,11 +275,31 @@ def sync_orders(cfg: dict) -> None:
         cursor = ""
         for _ in range(50):
             page = client.fbs_postings(since, to, limit=100, cursor=cursor)
+            # После разделения у заказа остаётся одна анкета, один чат и исходный состав.
+            parents = (db.query(Order).options(load_only(Order.split_postings, Order.status, Order.ozon_status))
+                       .filter(Order.split_postings.isnot(None)))
+            split = {number: parent for parent in parents for number in (parent.split_postings or {})}
             for p in page["postings"]:
+                number = p.get("posting_number")
+                if number in split:
+                    parent = split[number]
+                    parent.split_postings = {**parent.split_postings, number: p.get("status", "")}
+                    statuses = set(parent.split_postings.values())
+                    if len(statuses) == 1:
+                        parent.ozon_status = next(iter(statuses))
+                    elif "awaiting_deliver" in statuses:
+                        parent.ozon_status = "awaiting_deliver"
+                    else:
+                        parent.ozon_status = "mixed"
+                    if parent.ozon_status == "cancelled" and parent.status != "done":
+                        parent.status = "cancelled"
+                    continue
                 products = p.get("products") or []
                 if not p.get("posting_number") or not _product_matches(products, flt):
                     continue
                 order = db.query(Order).filter_by(posting_number=p["posting_number"]).first()
+                if order and order.split_postings:
+                    continue  # исходный номер мог быть заменён при разделении
                 if not order:
                     order = Order(posting_number=p["posting_number"], status="new")
                     db.add(order)

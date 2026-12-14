@@ -441,8 +441,12 @@ def ship_products(order: Order) -> list[tuple[int, int]]:
     items = []
     for p in (order.raw or {}).get("products") or []:
         sku = str(p.get("sku") or "").strip()
-        if sku.isdigit():
-            items.append((int(sku), int(p.get("quantity") or 1)))
+        if not sku.isdigit():
+            raise ShipError("У позиции нет SKU — обновите заказ из Ozon")
+        try:
+            items.append((int(sku), int(p.get("quantity", 1))))
+        except (ValueError, TypeError) as e:
+            raise ShipError("Некорректное количество товара") from e
     if not items and str(order.sku or "").isdigit():
         items.append((int(order.sku), int(order.quantity or 1)))
     return items
@@ -463,12 +467,19 @@ def ship_order(db: Session, cfg: dict, order: Order) -> str:
     if not products:
         raise ShipError("нет SKU товаров отправления — обновите заказ из Ozon")
     try:
-        ozon_client(cfg).ship_posting(order.posting_number, products)
+        numbers = ozon_client(cfg).ship_posting(order.posting_number, products)
     except OzonError as e:
         raise ShipError(str(e)) from e
+    if not numbers:
+        raise ShipError("Ozon не вернул номера отправлений. Проверьте сборку в личном кабинете")
     order.ozon_status = "awaiting_deliver"
+    count = sum(qty for _, qty in products)
+    if count > 1 or len(numbers) > 1:
+        order.split_postings = dict.fromkeys(numbers, "awaiting_deliver")
     db.commit()
-    return f"📦 Заказ собран в Ozon — «Ожидает отгрузки» ({', '.join(f'{s}×{q}' for s, q in products)})"
+    if len(set(numbers)) != count:
+        return f"⚠ Запрошено упаковок — {count}. Проверьте отправления в Ozon — {', '.join(numbers)}"
+    return f"📦 Запрос на сборку принят Ozon. Отправления — {', '.join(numbers)}"
 
 
 def missing_items(order: Order, cfg: dict) -> list[str]:

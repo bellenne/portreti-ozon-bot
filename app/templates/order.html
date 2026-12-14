@@ -290,7 +290,11 @@
         <dt>Отправление</dt><dd>{{ order.posting_number or '—' }}</dd>
         {% if order.shared_chat_posting %}<dt>Чат покупателя</dt><dd>общий с заказом <a href="/chats?q={{ order.shared_chat_posting }}">{{ order.shared_chat_posting }}</a></dd>{% endif %}
         <dt>Заказ</dt><dd>{{ order.order_number or '—' }}</dd>
-        <dt>Статус Ozon</dt><dd>{{ order.ozon_status_label or '—' }}{% if order.ozon_status == 'awaiting_packaging' and not order.is_test %}<form method="post" action="/orders/{{ order.id }}/ship" style="display:inline" onsubmit="return confirm('Собрать заказ в Ozon? Статус станет «Ожидает отгрузки».')"> <button class="btn small" title="Перевести заказ в Ozon в «Ожидает отгрузки»">📦 Собрать в Ozon</button></form>{% endif %}</dd>
+        <dt>Статус Ozon</dt><dd>{{ order.ozon_status_label or '—' }}{% if order.ozon_status == 'awaiting_packaging' and not order.is_test %}<form method="post" action="/orders/{{ order.id }}/ship" style="display:inline" onsubmit="return confirm('Собрать заказ в Ozon? Каждая штука будет упакована отдельно.')"> <button class="btn small" title="Перевести заказ в Ozon в «Ожидает отгрузки»">📦 Собрать в Ozon</button></form>{% endif %}</dd>
+        {% if order.split_postings %}
+        <dt>Отправления Ozon</dt>
+        <dd>{% for number, status in order.package_labels.items() %}{{ number }} — {{ status }}<br>{% endfor %}</dd>
+        {% endif %}
         <dt>Товар</dt><dd>{{ order.product_name or '—' }}</dd>
         <dt>Артикул / SKU</dt><dd>{{ order.offer_id or '—' }} / {{ order.sku or '—' }}</dd>
         <dt>Кол-во / цена</dt><dd>{{ order.quantity }} / {{ order.price or '—' }}</dd>
