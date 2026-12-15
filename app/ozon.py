@@ -211,25 +211,24 @@ class OzonClient:
         return str((data.get("result") or {}).get("chat_id") or data.get("chat_id") or "")
 
     # --- отправления ---
-    def ship_posting(self, posting_number: str, products: list[tuple[int, int]]) -> list[str]:
-        """Собрать каждую единицу товара в отдельную упаковку Ozon.
+    def get_posting(self, posting_number: str) -> dict:
+        """Текущее состояние отправления: статус, товары (sku, quantity), требования."""
+        res = self._post("/v3/posting/fbs/get", {"posting_number": posting_number, "with": {}})
+        return res.get("result", res)
 
-        products — [(sku, количество)]; в API Ozon это product_id. Возвращает номера отправлений после сборки.
+    def ship_posting(self, posting_number: str, packages: list[list[dict]]) -> list[str]:
+        """«Собрать» -> статус «Ожидает отгрузки».
+
+        packages: коробки, в каждой [{"product_id": <SKU Ozon>, "quantity": n}]. Несколько коробок —
+        Ozon делит отправление на несколько (у каждого своя этикетка). Возвращает номера отправлений.
         """
         self._write("сборка заказа")
-        packages = []
-        for sku, qty in products:
-            if int(qty) <= 0:
-                raise OzonError("Некорректное количество товара")
-            packages.extend({"products": [{"product_id": int(sku), "quantity": 1}]} for _ in range(int(qty)))
-        if not packages:
-            raise OzonError("Нет товаров для сборки")
-        data = self._post("/v4/posting/fbs/ship", {
+        res = self._post("/v4/posting/fbs/ship", {
             "posting_number": posting_number,
-            "packages": packages,
+            "packages": [{"products": products} for products in packages],
             "with": {"additional_data": False},
         })
-        return [str(x) for x in (data.get("result") or [])]
+        return [str(x) for x in res.get("result", [])]
 
     def fbs_postings(self, since: datetime, to: datetime, limit: int = 100, cursor: str = "") -> dict:
         """Отправления FBS/rFBS за период. Возвращает {"postings", "cursor", "has_next"}.

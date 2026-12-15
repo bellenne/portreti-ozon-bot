@@ -1055,7 +1055,7 @@ def handle_placement_report(db: Session, job_id: int, worker_installation: str, 
         order = placement.target_order
         if done:
             # позиция другой картины, не принятая MES, тоже не даёт собрать заказ: её ещё нечем печатать
-            all_done = not any(p.status in ("mes", "mes_failed", "pending")
+            all_done = not any(p.status in ("mes", "mes_failed", "pending", "failed")
                                for p in order.placements if p.id != placement.id)
             if all_done:
                 order.status = "placed"  # все размещения заказа (макеты разных картин) закончены

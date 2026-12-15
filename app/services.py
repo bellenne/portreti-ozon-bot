@@ -436,20 +436,20 @@ def merge_wishes(old: str, new: str) -> str:
     return f"{old}; {new}"
 
 
-def ship_products(order: Order) -> list[tuple[int, int]]:
-    """Товары отправления из данных Ozon: [(sku, количество)]."""
-    items = []
-    for p in (order.raw or {}).get("products") or []:
-        sku = str(p.get("sku") or "").strip()
-        if not sku.isdigit():
-            raise ShipError("У позиции нет SKU — обновите заказ из Ozon")
-        try:
-            items.append((int(sku), int(p.get("quantity", 1))))
-        except (ValueError, TypeError) as e:
-            raise ShipError("Некорректное количество товара") from e
-    if not items and str(order.sku or "").isdigit():
-        items.append((int(order.sku), int(order.quantity or 1)))
-    return items
+def _shipping_requirements(posting: dict) -> list[str]:
+    """Что Ozon требует заполнить перед сборкой (непустые списки в requirements)."""
+    req = posting.get("requirements") or {}
+    names = {
+        "products_requiring_mandatory_mark": "маркировка «Честный знак»",
+        "products_requiring_gtd": "номер ГТД",
+        "products_requiring_country": "страна производства",
+        "products_requiring_change_country": "смена страны производства",
+        "products_requiring_rnpt": "РНПТ",
+        "products_requiring_jw_uin": "УИН ювелирного изделия",
+        "products_requiring_imei": "IMEI",
+        "products_requiring_weight": "вес",
+    }
+    return [ru for key, ru in names.items() if req.get(key)]
 
 
 class ShipError(Exception):
@@ -463,22 +463,38 @@ def ship_order(db: Session, cfg: dict, order: Order) -> str:
     if order.ozon_status != "awaiting_packaging":
         raise ShipError(f"в Ozon статус «{order.ozon_status_label or order.ozon_status or '—'}», "
                         f"собрать можно только из «Ожидает сборки»")
-    products = ship_products(order)
-    if not products:
-        raise ShipError("нет SKU товаров отправления — обновите заказ из Ozon")
     try:
-        numbers = ozon_client(cfg).ship_posting(order.posting_number, products)
+        client = ozon_client(cfg)
+        posting = client.get_posting(order.posting_number)
+        status = posting.get("status")
+        if status != "awaiting_packaging":
+            if status:
+                order.ozon_status = status
+                db.commit()
+            raise ShipError(f"Сборка остановлена. Статус в Ozon — {status or 'не получен'}")
+        need = _shipping_requirements(posting)
+        if need:
+            raise ShipError("Заполните данные в Ozon — " + ", ".join(need))
+        try:
+            products = posting.get("products") or []
+            if any(int(p["quantity"]) <= 0 or int(p["sku"]) <= 0 for p in products):
+                raise ValueError
+            packages = [[{"product_id": int(p["sku"]), "quantity": 1}]
+                        for p in products for _ in range(int(p["quantity"]))]
+        except (KeyError, TypeError, ValueError) as e:
+            raise ShipError("Некорректный SKU или количество товара в Ozon") from e
+        if not packages:
+            raise ShipError("В отправлении Ozon нет товаров")
+        numbers = client.ship_posting(order.posting_number, packages)
     except OzonError as e:
         raise ShipError(str(e)) from e
-    if not numbers:
-        raise ShipError("Ozon не вернул номера отправлений. Проверьте сборку в личном кабинете")
+    if len(numbers) != len(packages) or len(set(numbers)) != len(packages) or not all(numbers):
+        raise ShipError(f"Запрошено отправлений — {len(packages)}. Ozon вернул — "
+                        f"{', '.join(numbers) or 'нет номеров'}. Проверьте сборку в Ozon")
     order.ozon_status = "awaiting_deliver"
-    count = sum(qty for _, qty in products)
-    if count > 1 or len(numbers) > 1:
+    if len(numbers) > 1:
         order.split_postings = dict.fromkeys(numbers, "awaiting_deliver")
     db.commit()
-    if len(set(numbers)) != count:
-        return f"⚠ Запрошено упаковок — {count}. Проверьте отправления в Ozon — {', '.join(numbers)}"
     return f"📦 Запрос на сборку принят Ozon. Отправления — {', '.join(numbers)}"
 
 
